@@ -35,6 +35,23 @@ def _finite_float(value: str) -> float:
     return number
 
 
+def _require_unicode_scalars(value: object) -> None:
+    """Reject escaped lone surrogates in keys and values at any depth."""
+    pending: list[object] = [value]
+    while pending:
+        item = pending.pop()
+        if isinstance(item, str):
+            try:
+                item.encode("utf-8")
+            except UnicodeEncodeError as exc:
+                raise UsageError("request JSON contains a non-scalar Unicode string") from exc
+        elif isinstance(item, dict):
+            pending.extend(item.keys())
+            pending.extend(item.values())
+        elif isinstance(item, list):
+            pending.extend(item)
+
+
 def decode_request_metadata(raw: bytes) -> dict[str, object]:
     """Admit at most 32 KiB of strict UTF-8 JSON with an object root.
 
@@ -56,4 +73,5 @@ def decode_request_metadata(raw: bytes) -> dict[str, object]:
         raise UsageError("request metadata is not valid UTF-8 JSON") from exc
     if not isinstance(value, dict):
         raise UsageError("request metadata must be a JSON object")
+    _require_unicode_scalars(value)
     return value
