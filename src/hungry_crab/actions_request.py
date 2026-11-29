@@ -45,11 +45,7 @@ def _repository(value: object, role: str) -> PinnedRepository:
         or name.lower().endswith(".git")
     ):
         raise UsageError(f"{role}.repository must be a GitHub owner/repo slug")
-    if (
-        not isinstance(commit_sha, str)
-        or not _SHA.fullmatch(commit_sha)
-        or commit_sha == "0" * 40
-    ):
+    if not isinstance(commit_sha, str) or not _SHA.fullmatch(commit_sha) or commit_sha == "0" * 40:
         raise UsageError(f"{role}.commit_sha must be a full nonzero lowercase Git SHA")
     return PinnedRepository(repository, commit_sha)
 
