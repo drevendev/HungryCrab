@@ -83,8 +83,22 @@ def test_accepts_valid_surrogate_pairs() -> None:
     }
 
 
-def test_rejects_excessive_parser_recursion() -> None:
-    raw = b'{"x":' + b"[" * 12000 + b"0" + b"]" * 12000 + b"}"
-    assert len(raw) < MAX_REQUEST_BYTES
-    with pytest.raises(UsageError, match="UTF-8 JSON"):
-        decode_request_metadata(raw)
+def test_wraps_parser_recursion_error(monkeypatch: pytest.MonkeyPatch) -> None:
+    # The actual parser's recursion threshold varies across Python versions.
+    def fail_loads(*args: object, **kwargs: object) -> object:
+        raise RecursionError("simulated decoder recursion failure")
+
+    monkeypatch.setattr("hungry_crab.actions_request_json.json.loads", fail_loads)
+    with pytest.raises(UsageError, match="UTF-8 JSON") as exc:
+        decode_request_metadata(b'{"x":0}')
+    assert isinstance(exc.value.__cause__, RecursionError)
+
+
+def test_valid_nested_lists_are_admitted_without_recursive_validation() -> None:
+    raw = b'{"x":' + b"[" * 100 + b'"ok"' + b"]" * 100 + b"}"
+    value: object = decode_request_metadata(raw)["x"]
+    for _ in range(100):
+        assert isinstance(value, list)
+        assert len(value) == 1
+        value = value[0]
+    assert value == "ok"
