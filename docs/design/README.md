@@ -16,6 +16,27 @@ useful for your own repository without violating licenses) and for its overlay
 | [07-scheduled-crab.md](07-scheduled-crab.md) | The local sibling of the evolving crab: crave → hunt → eat → serve → grow → trial → taste → molt → harden, one phase per wake-up, on this repository or on any target it is pointed at |
 | [08-budgets-and-feeder.md](08-budgets-and-feeder.md) | Two policies that decide who the crab is for: what a token budget is allowed to do to a digest, and how a repository digests prey in CI with no model and no agent at all |
 
+## Current planned direction: local Codex + GitHub Actions (0.7)
+
+The owner-selected 0.7 contract is tracked in [#585](https://github.com/drevendev/HungryCrab/issues/585).
+The canonical specifications are pinned to the reviewed source revision, not to mutable
+branch URLs:
+
+- [09 — Local Codex with Actions execution](https://github.com/drevendev/HungryCrab/blob/5e79664e63089a6521fda0d34c72e3d57ff73287/docs/design/09-actions-local-codex.md):
+  execution placement, bounded inert evidence, exact source permalinks, transport and rights boundaries.
+- [0.7 scope and acceptance](https://github.com/drevendev/HungryCrab/blob/5e79664e63089a6521fda0d34c72e3d57ff73287/docs/releases/0.7.0-scope.md):
+  planned deliverables R1–R7, mechanical/owned/live evidence and release gates.
+- [0.6.11 repair/foundation scope](https://github.com/drevendev/HungryCrab/blob/5e79664e63089a6521fda0d34c72e3d57ff73287/docs/releases/0.6.11-workflow-patch-scope.md):
+  the separate repair release, tracked in [#675](https://github.com/drevendev/HungryCrab/issues/675).
+
+These are planned contracts, not proof of an implemented or qualified 0.7 route.
+For this route only, all Crab processing runs on Actions; the local Codex host reads bounded
+inert evidence and prepares authorized own-maw changes without acquiring a local prey repository.
+Existing local CLI workflows remain separate. Complete-route discovery and usefulness acceptance
+remain tracked in [#585](https://github.com/drevendev/HungryCrab/issues/585) and [#540](https://github.com/drevendev/HungryCrab/issues/540).
+Neither a passing fixture nor a release tag establishes live usefulness. The specifications do
+not authorize new paid runs or publication.
+
 ## Key decisions (TL;DR)
 
 The [Taste Memory operator guide](../taste-memory.md) describes the implemented 0.5 development
