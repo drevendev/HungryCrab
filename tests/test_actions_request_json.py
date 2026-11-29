@@ -60,3 +60,31 @@ def test_rejects_malformed_or_non_utf8_json(raw: bytes) -> None:
 def test_rejects_non_object_root(raw: bytes) -> None:
     with pytest.raises(UsageError, match="JSON object"):
         decode_request_metadata(raw)
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        rb'{"\ud800":1}',
+        rb'{"x":"\udfff"}',
+        rb'{"outer":{"\udc00":"value"}}',
+        rb'{"items":[{"x":"\ud800"}]}',
+        rb'{"items":["\ud800x"]}',
+    ],
+)
+def test_rejects_lone_surrogates(raw: bytes) -> None:
+    with pytest.raises(UsageError, match="non-scalar Unicode"):
+        decode_request_metadata(raw)
+
+
+def test_accepts_valid_surrogate_pairs() -> None:
+    assert decode_request_metadata(rb'{"\ud83d\ude00":["\ud83d\ude00"]}') == {
+        "😀": ["😀"],
+    }
+
+
+def test_rejects_excessive_parser_recursion() -> None:
+    raw = b'{"x":' + b"[" * 12000 + b"0" + b"]" * 12000 + b"}"
+    assert len(raw) < MAX_REQUEST_BYTES
+    with pytest.raises(UsageError, match="UTF-8 JSON"):
+        decode_request_metadata(raw)
