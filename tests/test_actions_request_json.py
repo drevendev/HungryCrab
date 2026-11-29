@@ -31,7 +31,7 @@ def test_exact_utf8_byte_boundary() -> None:
         b'{"limit":1,"limit":2}',
         b'{"pair":{"prey":1,"prey":2}}',
         b'{"items":[{"x":1,"x":2}]}',
-        br'{"x":1,"\u0078":2}',
+        rb'{"x":1,"\u0078":2}',
     ],
 )
 def test_rejects_duplicate_keys_at_any_depth(raw: bytes) -> None:
@@ -39,7 +39,9 @@ def test_rejects_duplicate_keys_at_any_depth(raw: bytes) -> None:
         decode_request_metadata(raw)
 
 
-@pytest.mark.parametrize("raw", [b'{"n":NaN}', b'{"n":Infinity}', b'{"n":-Infinity}', b'{"n":1e999}'])
+@pytest.mark.parametrize(
+    "raw", [b'{"n":NaN}', b'{"n":Infinity}', b'{"n":-Infinity}', b'{"n":1e999}']
+)
 def test_rejects_nonfinite_numbers(raw: bytes) -> None:
     with pytest.raises(UsageError, match="nonfinite"):
         decode_request_metadata(raw)
