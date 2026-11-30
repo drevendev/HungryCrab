@@ -17,6 +17,7 @@ from ..errors import CrabError
 from ..typeutil import as_dict, as_list
 from .cache_identity import atomic_cache_text
 from .gitlab import GitLabClient
+from .provider_budget import ProviderBudgetError
 from .providers import RepositoryClient
 
 EXCERPT_CHARS = 600
@@ -92,6 +93,8 @@ def fetch_issues(
         query = f"repo:{slug}+is:issue+sort:reactions-%2B1-desc"
         try:
             result = as_dict(client.get(f"search/issues?q={query}&per_page={top_reactions}"))
+        except ProviderBudgetError:
+            raise
         except CrabError as exc:
             log(f"warning: could not fetch top issues by reactions: {exc.message}")
             result = {}
