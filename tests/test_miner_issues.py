@@ -244,6 +244,7 @@ def test_fetch_issues_merges_pages_and_search(tmp_path: Path) -> None:
     )
     assert slim["labels"] == ["plain"] and slim["reactions"] == 2 and slim["milestone"] == "v1"
 
+
 def test_fetch_issues_propagates_budget_exhaustion_in_reaction_search() -> None:
     budget = ProviderAttemptBudget(1, 10, clock=lambda: 0.0)
 
@@ -270,7 +271,8 @@ def test_fetch_issues_keeps_ordinary_reaction_search_failure_best_effort() -> No
 
     client = FailingSearchClient()
     logs: list[str] = []
-    items = fetch_issues(client, Slug("example", "prey"), limit=1, log=logs.append)  # type: ignore[arg-type]
+    slug = Slug("example", "prey")
+    items = fetch_issues(client, slug, limit=1, log=logs.append)  # type: ignore[arg-type]
     assert [item["number"] for item in items] == [100]
     assert len(client.calls) == 2
     assert any("ordinary search failure" in message for message in logs)
