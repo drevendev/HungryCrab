@@ -162,6 +162,7 @@ def eat(
             now=opts.now,
             wiki_path=opts.wiki_path,
             maw_wiki_path=maw_wiki,
+            allow_acquisition=False,
         ),
         top=opts.top,
         now=opts.now,
