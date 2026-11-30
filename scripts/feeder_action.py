@@ -14,6 +14,7 @@ from hungry_crab.cache import Slug
 from hungry_crab.cli import main
 from hungry_crab.errors import CrabError
 from hungry_crab.fetch.git import GitRunner
+from hungry_crab.fetch.provider_budget import ProviderBudgetError
 from hungry_crab.fetch.providers import client_for
 from hungry_crab.maw import maw_slug
 
@@ -48,6 +49,9 @@ def forge_says_public(slug: Slug) -> bool:
     """True only when the forge answers and its answer is public; contradictions are not."""
     try:
         data = client_for(slug).repo(slug)
+    except ProviderBudgetError:
+        # Bounded callers must distinguish refusal from negative visibility evidence.
+        raise
     except (CrabError, ValueError):
         return False
     visibility = data.get("visibility")
@@ -433,4 +437,8 @@ def run() -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(run())
+    try:
+        sys.exit(run())
+    except ProviderBudgetError as exc:
+        print(f"Feeder action: {exc}", file=sys.stderr)
+        sys.exit(2)
