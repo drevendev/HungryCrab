@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import time
 from pathlib import Path
+from typing import Any
 
 import pytest
 from fixture_builder import git
@@ -96,10 +98,55 @@ def test_changed_inputs_refuse_continuation_and_rebuild_from_zero(
     assert current["meal_dir"] is None and first["meal_dir"] is None
 
 
-def test_digest_pages_reuse_snapshot_and_keep_shallow_truth(tmp_path: Path) -> None:
+def test_digest_pages_reuse_snapshot_and_keep_shallow_truth(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     service, prey, _ = service_pair(tmp_path)
     first = service.digest(str(prey))
-    page = service.digest(str(prey), page="inventory.md")
+    saved = next(iter(service.snapshots.entries.values()), None)
+    observations: list[str] = []
+    original_inputs = mcp_service.input_identity
+    original_evidence = mcp_snapshot.evidence_identity
+
+    def age() -> str:
+        if saved is None:
+            return "no_entry"
+        elapsed = time.monotonic() - saved.created
+        return f"{elapsed:.3f}s (expired={elapsed >= service.snapshots.ttl})"
+
+    def observe_inputs(*args: Any, **kwargs: Any) -> str | None:
+        identity = original_inputs(*args, **kwargs)
+        observations.append(
+            f"input available={identity is not None}, "
+            f"matches={saved is not None and identity == saved.inputs}, age={age()}"
+        )
+        return identity
+
+    def observe_evidence(value: mcp_snapshot.Analysis) -> str:
+        try:
+            evidence = original_evidence(value)
+        except CrabError:
+            observations.append(f"evidence refused, age={age()}")
+            raise
+        observations.append(
+            f"evidence matches={saved is not None and evidence == saved.evidence}, age={age()}"
+        )
+        return evidence
+
+    # Observe only calls already made by the continuation; no extra Git/evidence reads.
+    # Keep real clocks, real miners and fail-closed production behavior.
+    monkeypatch.setattr(mcp_service, "input_identity", observe_inputs)
+    monkeypatch.setattr(mcp_snapshot, "evidence_identity", observe_evidence)
+    try:
+        page = service.digest(str(prey), page="inventory.md")
+    except CrabError as exc:
+        if "snapshot changed, expired or is unavailable" not in str(exc):
+            raise
+        pytest.fail(
+            f"snapshot continuation refused: admitted={saved is not None}, "
+            f"age={age()}, observations={observations}, counters={service.snapshots.counters}",
+            pytrace=False,
+        )
     assert page["snapshot"]["reused"]
     assert page["manifest"]["prey"]["shallow"] is True
     assert first["snapshot"]["id"] == page["snapshot"]["id"]
