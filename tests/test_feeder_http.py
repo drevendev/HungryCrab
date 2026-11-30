@@ -6,11 +6,13 @@ import urllib.error
 import urllib.request
 from email.message import Message
 from pathlib import Path
+from unittest.mock import Mock
 
 import pytest
 
 from hungry_crab.errors import ExternalCommandError
 from hungry_crab.fetch.github import GitHubClient
+from hungry_crab.fetch.provider_budget import ProviderAttemptBudget, ProviderBudgetError
 
 
 class Response(io.BytesIO):
@@ -146,3 +148,79 @@ def test_secondary_rate_limit_without_retry_after_waits_a_minute(
     monkeypatch.setattr("hungry_crab.fetch.github.time.sleep", sleeps.append)
     assert GitHubClient(prefer_gh=False).get("repos/a/b") == {"ok": True}
     assert calls == 2 and sleeps == [60]
+
+
+def test_bounded_clients_share_attempts_and_refuse_retry_wait(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    budget = ProviderAttemptBudget(2, 10, clock=lambda: 0.0)
+    opener = Mock()
+    opener.open.side_effect = [Response({"ok": True}), error(503)]
+    monkeypatch.setattr(urllib.request, "build_opener", Mock(return_value=opener))
+    sleep = Mock()
+    monkeypatch.setattr("hungry_crab.fetch.github.time.sleep", sleep)
+    first = GitHubClient(prefer_gh=False, attempt_budget=budget)
+    second = GitHubClient(prefer_gh=False, attempt_budget=budget)
+    assert first.get("repos/a/b") == {"ok": True}
+    with pytest.raises(ProviderBudgetError, match="attempt budget exhausted"):
+        second.get("repos/a/b")
+    assert opener.open.call_count == budget.attempts == 2
+    assert opener.open.call_args.kwargs["timeout"] == 10
+    sleep.assert_not_called()
+
+
+def test_bounded_conditional_and_graphql_attempts(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    budget = ProviderAttemptBudget(3, 10, clock=lambda: 0.0)
+    opener = Mock()
+    opener.open.side_effect = [
+        Response({"ok": True}, {"ETag": '"v1"'}),
+        error(304),
+        Response({"data": {"ok": True}}),
+    ]
+    monkeypatch.setattr(urllib.request, "build_opener", Mock(return_value=opener))
+    client = GitHubClient(prefer_gh=False, cache_dir=tmp_path, attempt_budget=budget)
+    assert client.get("repos/a/b") == {"ok": True}
+    assert client.get("repos/a/b") == {"ok": True}
+    assert opener.open.call_args.args[0].get_header("If-none-match") == '"v1"'
+    assert client.graphql("query { viewer { login } }", {}) == {"ok": True}
+    with pytest.raises(ProviderBudgetError, match="attempt budget exhausted"):
+        client.get("repos/a/b")
+    assert budget.attempts == opener.open.call_count == 3
+
+
+def test_bounded_client_refuses_expired_deadline_before_io(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    now = [0.0]
+    budget = ProviderAttemptBudget(2, 1, clock=lambda: now[0])
+    opener = Mock()
+    monkeypatch.setattr(urllib.request, "build_opener", Mock(return_value=opener))
+    client = GitHubClient(prefer_gh=False, attempt_budget=budget)
+    now[0] = 1
+    with pytest.raises(ProviderBudgetError, match="deadline exhausted"):
+        client.get("repos/a/b")
+    opener.open.assert_not_called()
+    assert budget.attempts == 0
+
+
+def test_bounded_client_refuses_opaque_gh_transport() -> None:
+    budget = ProviderAttemptBudget(1, 10)
+    with pytest.raises(ValueError, match="prefer_gh=False"):
+        GitHubClient(attempt_budget=budget)
+
+
+def test_bounded_redirect_is_not_followed(monkeypatch: pytest.MonkeyPatch) -> None:
+    budget = ProviderAttemptBudget(3, 10)
+    opener = Mock()
+    opener.open.side_effect = error(302, {"Location": "https://example.invalid/"})
+    build = Mock(return_value=opener)
+    monkeypatch.setattr(urllib.request, "build_opener", build)
+    client = GitHubClient(prefer_gh=False, attempt_budget=budget)
+    with pytest.raises(ExternalCommandError, match="HTTP 302"):
+        client.get("repos/a/b")
+    handler = build.call_args.args[0]
+    assert isinstance(handler, urllib.request.HTTPRedirectHandler)
+    assert handler.redirect_request(None, None, 302, "", {}, "https://example.invalid/") is None
+    assert opener.open.call_count == budget.attempts == 1
