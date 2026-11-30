@@ -222,5 +222,9 @@ def test_bounded_redirect_is_not_followed(monkeypatch: pytest.MonkeyPatch) -> No
         client.get("repos/a/b")
     handler = build.call_args.args[0]
     assert isinstance(handler, urllib.request.HTTPRedirectHandler)
-    assert handler.redirect_request(None, None, 302, "", {}, "https://example.invalid/") is None
+    request = urllib.request.Request("https://api.github.com/repos/a/b")
+    assert (
+        handler.redirect_request(request, io.BytesIO(), 302, "", Message(), "https://example.invalid/")
+        is None
+    )
     assert opener.open.call_count == budget.attempts == 1
