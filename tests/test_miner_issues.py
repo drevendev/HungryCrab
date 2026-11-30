@@ -4,12 +4,15 @@ import re
 from pathlib import Path
 from typing import Any
 
+import pytest
 from conftest import FIXED_NOW
 from helpers import read_json, read_md
 
 from hungry_crab.cache import Slug
 from hungry_crab.digest import DigestResult
+from hungry_crab.errors import CrabError
 from hungry_crab.fetch.issues import fetch_issues, read_issues, slim_issue, write_issues
+from hungry_crab.fetch.provider_budget import ProviderAttemptBudget, ProviderBudgetError
 from hungry_crab.miners import MineContext
 from hungry_crab.miners.inventory import InventoryMiner
 from hungry_crab.miners.issues import IssuesMiner, cluster_issues, tokenize
@@ -240,3 +243,34 @@ def test_fetch_issues_merges_pages_and_search(tmp_path: Path) -> None:
         }
     )
     assert slim["labels"] == ["plain"] and slim["reactions"] == 2 and slim["milestone"] == "v1"
+
+def test_fetch_issues_propagates_budget_exhaustion_in_reaction_search() -> None:
+    budget = ProviderAttemptBudget(1, 10, clock=lambda: 0.0)
+
+    class BoundedClient(FakeClient):
+        def get(self, path: str, *, allow_missing: bool = False) -> Any:
+            budget.reserve(1)
+            return super().get(path, allow_missing=allow_missing)
+
+    client = BoundedClient()
+    with pytest.raises(ProviderBudgetError, match="attempt budget exhausted"):
+        fetch_issues(client, Slug("example", "prey"), limit=1)  # type: ignore[arg-type]
+    assert budget.attempts == 1
+    assert len(client.calls) == 1
+    assert client.calls[0].startswith("repos/")
+
+
+def test_fetch_issues_keeps_ordinary_reaction_search_failure_best_effort() -> None:
+    class FailingSearchClient(FakeClient):
+        def get(self, path: str, *, allow_missing: bool = False) -> Any:
+            if path.startswith("search/issues"):
+                self.calls.append(path)
+                raise CrabError("ordinary search failure")
+            return super().get(path, allow_missing=allow_missing)
+
+    client = FailingSearchClient()
+    logs: list[str] = []
+    items = fetch_issues(client, Slug("example", "prey"), limit=1, log=logs.append)  # type: ignore[arg-type]
+    assert [item["number"] for item in items] == [100]
+    assert len(client.calls) == 2
+    assert any("ordinary search failure" in message for message in logs)
