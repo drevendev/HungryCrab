@@ -1,15 +1,19 @@
 from __future__ import annotations
 
 import json
+from contextlib import nullcontext
 from pathlib import Path
 
 import pytest
 from helpers import copy_repo
 
-from hungry_crab.cache import Target, maw_paths
+from hungry_crab import digest as digest_module
+from hungry_crab import feeder as feeder_module
+from hungry_crab.cache import Slug, Target, maw_paths
 from hungry_crab.cli import main
 from hungry_crab.errors import CrabError, UsageError
 from hungry_crab.feeder import EatOptions, eat
+from hungry_crab.fetch.github import GitHubClient
 from hungry_crab.ledger import Ledger
 from hungry_crab.miners import MINER_NAMES, inventory
 
@@ -105,3 +109,26 @@ def test_feeder_refuses_existing_artifact_before_doing_work(npm_app: Path, tmp_p
     with pytest.raises(UsageError, match="not empty"):
         eat(Target(path=npm_app), npm_app, EatOptions(out=out))
     assert (out / "sentinel").read_text() == "keep"
+
+
+def test_feeder_does_not_reacquire_missing_prey_after_acquisition(
+    pyproject_cli: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Simulate the acquired checkout disappearing before comparison starts.
+    # The initial acquisition is outside this regression's scope; no network is used.
+    monkeypatch.setattr(feeder_module, "acquisition_scope", lambda *_args: nullcontext())
+    monkeypatch.setattr(feeder_module, "_acquire", lambda *_args: ({}, None))
+
+    def forbidden_catch(*_args: object, **_kwargs: object) -> None:
+        pytest.fail("comparison attempted unmetered acquisition")
+
+    monkeypatch.setattr(digest_module, "catch", forbidden_catch)
+    out = tmp_path / "bundle"
+    with pytest.raises(CrabError, match="further acquisition is disabled"):
+        eat(
+            Target(slug=Slug("example", "prey")),
+            pyproject_cli,
+            EatOptions(out=out, cache_root=tmp_path / "cache", wiki=False),
+            github=GitHubClient(prefer_gh=False),
+        )
+    assert not out.exists()
