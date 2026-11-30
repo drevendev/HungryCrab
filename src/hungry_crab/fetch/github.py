@@ -26,7 +26,6 @@ from .bounded import (
     run_bounded,
     validate_timeout,
 )
-
 from .provider_budget import ProviderAttemptBudget
 
 API_ROOT = "https://api.github.com"
