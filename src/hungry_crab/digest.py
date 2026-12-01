@@ -72,6 +72,7 @@ class DigestOptions:
     ignore: list[str] = field(default_factory=list)
     wiki_path: Path | None = None
     maw_wiki_path: Path | None = None
+    allow_acquisition: bool = True
 
 
 @dataclass
@@ -262,6 +263,8 @@ def prepare_context(
                 options.catch_options.runs,
             )
         ):
+            if not options.allow_acquisition:
+                raise CrabError("digest requires an acquired prey; further acquisition is disabled")
             log(f"acquiring {target.slug} and its requested provider samples")
             # A cached prey keeps its commit: only the requested samples are fetched, so the
             # menu and the ledger trace keep naming the commit that was caught.
