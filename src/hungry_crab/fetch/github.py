@@ -276,10 +276,12 @@ class GitHubClient:
                         temporary = cache_file.with_name(f".{key}-{uuid.uuid4().hex}.tmp")
                         try:
                             temporary.write_text(json.dumps(entry), encoding="utf-8")
+                            self._check_completion()
                             temporary.replace(cache_file)
                         finally:
                             temporary.unlink(missing_ok=True)
-                    return data
+                self._check_completion()
+                return data
             except ResponseTooLargeError as exc:
                 raise ExternalCommandError(f"GET {url} failed: {exc}") from exc
             except urllib.error.HTTPError as exc:
