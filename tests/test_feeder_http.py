@@ -230,3 +230,63 @@ def test_bounded_redirect_is_not_followed(monkeypatch: pytest.MonkeyPatch) -> No
         is None
     )
     assert opener.open.call_count == budget.attempts == 1
+
+
+@pytest.mark.parametrize("finished_at", [0.5, 1.0, 2.0])
+@pytest.mark.parametrize("operation", ["get", "graphql"])
+def test_bounded_completion_checks_deadline_not_attempt_count(
+    operation: str, finished_at: float, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    now = [0.0]
+    budget = ProviderAttemptBudget(1, 1, clock=lambda: now[0])
+
+    class LateResponse(Response):
+        def read(self, size: int = -1) -> bytes:
+            now[0] = finished_at
+            return super().read(size)
+
+    opener = Mock()
+    opener.open.return_value = LateResponse({"data": {"ok": True}})
+    monkeypatch.setattr(urllib.request, "build_opener", Mock(return_value=opener))
+    client = GitHubClient(prefer_gh=False, attempt_budget=budget, cache_dir=tmp_path)
+
+    def invoke() -> object:
+        if operation == "graphql":
+            return client.graphql("query Test { viewer { login } }", {})
+        return client.get("repos/a/b")
+
+    if finished_at < 1:
+        expected = {"ok": True} if operation == "graphql" else {"data": {"ok": True}}
+        assert invoke() == expected
+    else:
+        with pytest.raises(ProviderBudgetError, match="deadline exhausted"):
+            invoke()
+        assert list(tmp_path.iterdir()) == []
+    assert budget.attempts == opener.open.call_count == 1
+
+
+@pytest.mark.parametrize("finished_at", [0.5, 1.0])
+def test_bounded_304_checks_completion_without_extra_charge(
+    finished_at: float, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    now = [0.0]
+    monkeypatch.setattr(
+        urllib.request, "urlopen", Mock(return_value=Response({"ok": True}, {"ETag": '"v1"'}))
+    )
+    GitHubClient(prefer_gh=False, cache_dir=tmp_path).get("repos/a/b")
+    budget = ProviderAttemptBudget(1, 1, clock=lambda: now[0])
+    opener = Mock()
+
+    def not_modified(*args: object, **kwargs: object) -> Response:
+        now[0] = finished_at
+        raise error(304)
+
+    opener.open.side_effect = not_modified
+    monkeypatch.setattr(urllib.request, "build_opener", Mock(return_value=opener))
+    client = GitHubClient(prefer_gh=False, attempt_budget=budget, cache_dir=tmp_path)
+    if finished_at < 1:
+        assert client.get("repos/a/b") == {"ok": True}
+    else:
+        with pytest.raises(ProviderBudgetError, match="deadline exhausted"):
+            client.get("repos/a/b")
+    assert budget.attempts == opener.open.call_count == 1
