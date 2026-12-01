@@ -14,6 +14,7 @@ from hungry_crab.cli import main
 from hungry_crab.errors import CrabError, UsageError
 from hungry_crab.feeder import EatOptions, eat
 from hungry_crab.fetch.github import GitHubClient
+from hungry_crab.fetch.provider_budget import ProviderAttemptBudget, ProviderBudgetError
 from hungry_crab.ledger import Ledger
 from hungry_crab.miners import MINER_NAMES, inventory
 
@@ -131,4 +132,66 @@ def test_feeder_does_not_reacquire_missing_prey_after_acquisition(
             EatOptions(out=out, cache_root=tmp_path / "cache", wiki=False),
             github=GitHubClient(prefer_gh=False),
         )
+    assert not out.exists()
+
+
+@pytest.mark.parametrize("expire", [False, True])
+def test_bounded_feeder_checks_deadline_after_bundle_staging(
+    npm_app: Path,
+    pyproject_cli: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    expire: bool,
+) -> None:
+    now = [0.0]
+    budget = ProviderAttemptBudget(1, 10.0, clock=lambda: now[0])
+    # Simulate the last allowed provider attempt completing on time.
+    budget.reserve(1.0)
+    client = GitHubClient(prefer_gh=False, attempt_budget=budget)
+    original_copy = feeder_module._copy_digest
+
+    def copy_and_advance(source: Path, destination: Path) -> None:
+        original_copy(source, destination)
+        if expire:
+            now[0] = 10.0
+
+    monkeypatch.setattr(feeder_module, "_copy_digest", copy_and_advance)
+    out = tmp_path / "bundle"
+    opts = EatOptions(out=out, cache_root=tmp_path / "cache", wiki=False)
+    if expire:
+        with pytest.raises(ProviderBudgetError, match="deadline exhausted"):
+            eat(Target(path=npm_app), pyproject_cli, opts, github=client)
+        assert not out.exists()
+        assert not list(tmp_path.glob(".bundle-*"))
+    else:
+        result = eat(Target(path=npm_app), pyproject_cli, opts, github=client)
+        assert result.out_dir == out
+        assert (out / "feeder.json").is_file()
+    assert budget.attempts == 1
+
+
+def test_bounded_feeder_refuses_expired_budget_before_acquisition(
+    npm_app: Path,
+    pyproject_cli: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    now = [0.0]
+    budget = ProviderAttemptBudget(1, 10.0, clock=lambda: now[0])
+    client = GitHubClient(prefer_gh=False, attempt_budget=budget)
+    now[0] = 10.0
+
+    def forbidden_acquire(*_args: object, **_kwargs: object) -> None:
+        pytest.fail("expired Feeder entered acquisition")
+
+    monkeypatch.setattr(feeder_module, "_acquire", forbidden_acquire)
+    out = tmp_path / "bundle"
+    with pytest.raises(ProviderBudgetError, match="deadline exhausted"):
+        eat(
+            Target(path=npm_app),
+            pyproject_cli,
+            EatOptions(out=out, cache_root=tmp_path / "cache", wiki=False),
+            github=client,
+        )
+    assert budget.attempts == 0
     assert not out.exists()
