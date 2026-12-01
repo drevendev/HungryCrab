@@ -197,6 +197,8 @@ def _serve(
     listener: socket.socket,
     context: ssl.SSLContext,
     respond: Callable[[ssl.SSLSocket], None],
+    *,
+    allow_handshake_reset: bool = False,
 ) -> bytes | None:
     connection, _ = listener.accept()
     with connection:
@@ -205,6 +207,13 @@ def _serve(
             peer = context.wrap_socket(connection, server_side=True)
         except ssl.SSLError:
             # No request can have been read on a rejected handshake.
+            return None
+        except ConnectionResetError:
+            # Windows may report a rejected certificate as a TCP reset rather
+            # than a TLS alert. Only the negative certificate cases allow it;
+            # their independent worker trace must still prove the exact rejection.
+            if not allow_handshake_reset:
+                raise
             return None
         with peer:
             request = bytearray()
@@ -263,7 +272,13 @@ def test_worker_verifies_tls_before_sending_http(
     client = supervisor.IsolatedAttestationHTTPS(TOKEN, deadline=monotonic() + 15)
     context = _tls_context(certificate, tls_material)
     with ThreadPoolExecutor(max_workers=1) as executor:
-        observed = executor.submit(_serve, listener, context, _respond(EMPTY, FIRST, NEXT))
+        observed = executor.submit(
+            _serve,
+            listener,
+            context,
+            _respond(EMPTY, FIRST, NEXT),
+            allow_handshake_reset=verify_code is not None,
+        )
         if verify_code is None:
             assert client(URL, 1024) == AttestationPage(200, EMPTY, (FIRST, NEXT), True)
             _assert_request(observed.result(timeout=FIXTURE_TIMEOUT), URL)
