@@ -26,6 +26,7 @@ from .bounded import (
     run_bounded,
     validate_timeout,
 )
+from .provider_budget import ProviderAttemptBudget
 
 API_ROOT = "https://api.github.com"
 USER_AGENT = "hungry-crab (+https://github.com/drevendev/HungryCrab)"
@@ -42,6 +43,13 @@ def _gh_env() -> dict[str, str]:
     return env
 
 
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    """A bounded adapter never delegates an unmetered redirect to urllib."""
+
+    def redirect_request(self, *args: Any, **kwargs: Any) -> None:
+        return None
+
+
 class GitHubClient:
     """Minimal read-only client. Every call returns parsed JSON."""
 
@@ -53,14 +61,30 @@ class GitHubClient:
         cache_dir: Path | None = None,
         retries: int = 3,
         max_wait: float = 60.0,
+        attempt_budget: ProviderAttemptBudget | None = None,
     ) -> None:
         validate_timeout(timeout)
+        if attempt_budget is not None and prefer_gh:
+            raise ValueError("bounded GitHub access requires prefer_gh=False")
+        self.attempt_budget = attempt_budget
         self.gh = shutil.which("gh") if prefer_gh else None
         self.token = os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN")
         self.timeout = timeout
         self.cache_dir = cache_dir
         self.retries = retries
         self.max_wait = max_wait
+
+    def _open_https(self, request: urllib.request.Request) -> Any:
+        if self.attempt_budget is None:
+            return urllib.request.urlopen(request, timeout=self.timeout)
+        opener = urllib.request.build_opener(_NoRedirect())
+        timeout = self.attempt_budget.reserve(self.timeout)
+        return opener.open(request, timeout=timeout)
+
+    def _retry_wait(self, delay: float) -> None:
+        if self.attempt_budget is not None:
+            self.attempt_budget.admit_retry_wait(delay)
+        time.sleep(delay)
 
     @property
     def transport(self) -> str:
@@ -111,7 +135,7 @@ class GitHubClient:
                 f"{API_ROOT}/graphql", data=payload, headers=headers, method="POST"
             )
             try:
-                with urllib.request.urlopen(request, timeout=self.timeout) as response:
+                with self._open_https(request) as response:
                     body = read_limited(response, MAX_JSON_BYTES, label="GitHub GraphQL response")
             except (OSError, ResponseTooLargeError) as exc:
                 raise ExternalCommandError(
@@ -227,7 +251,7 @@ class GitHubClient:
         request = urllib.request.Request(url, headers=headers)
         for attempt in range(self.retries + 1):
             try:
-                with urllib.request.urlopen(request, timeout=self.timeout) as response:
+                with self._open_https(request) as response:
                     raw = read_limited(response, MAX_JSON_BYTES, label="GitHub HTTPS response")
                     body = raw.decode("utf-8", errors="replace")
                     try:
@@ -262,7 +286,7 @@ class GitHubClient:
                     return None
                 delay = retry_delay(exc, attempt, error_body=error_body)
                 if delay is not None and attempt < self.retries and delay <= self.max_wait:
-                    time.sleep(delay)
+                    self._retry_wait(delay)
                     continue
                 hint = "set GH_TOKEN or GITHUB_TOKEN with read access to the repository"
                 if delay is not None:
@@ -273,7 +297,7 @@ class GitHubClient:
             except (urllib.error.URLError, TimeoutError, ConnectionError) as exc:
                 delay = float(2**attempt)
                 if attempt < self.retries and delay <= self.max_wait:
-                    time.sleep(delay)
+                    self._retry_wait(delay)
                     continue
                 raise ExternalCommandError(f"GET {url} failed: {exc}") from exc
         raise AssertionError("unreachable")
