@@ -59,6 +59,13 @@ class ProviderAttemptBudget:
             raise ProviderBudgetError("provider deadline exhausted")
         return remaining
 
+    def check_completion(self) -> None:
+        """Reject late evidence without charging or requiring another attempt."""
+        with self._lock:
+            remaining = self._deadline - self._clock()
+            if not math.isfinite(remaining) or remaining <= 0:
+                raise ProviderBudgetError("provider deadline exhausted")
+
     def reserve(self, timeout: float) -> float:
         """Charge once, before I/O, even if the attempt subsequently fails."""
         validate_timeout(timeout)
