@@ -13,6 +13,7 @@ from fixture_builder import git
 from hungry_crab.cache import Target
 from hungry_crab.errors import CrabError, UsageError
 from hungry_crab.feeder import EatOptions, eat
+from hungry_crab.fetch.provider_budget import ProviderAttemptBudget, ProviderBudgetError
 
 CALLER = "owner/caller"
 
@@ -221,6 +222,34 @@ def test_the_forge_decides_whether_a_remote_prey_is_public(
     monkeypatch.setattr(module, "client_for", lambda _: Client())
     assert module.run() == code
     assert len(calls) == (1 if code == 0 else 0)
+
+
+@pytest.mark.parametrize("exhausted", [True, False])
+def test_visibility_budget_refusal_is_distinct_from_provider_failure(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, exhausted: bool
+) -> None:
+    module, calls = _action(
+        tmp_path, monkeypatch, prey="owner/repo", event={"repository": {"private": False}}
+    )
+    budget = ProviderAttemptBudget(1, 10.0, clock=lambda: 0.0)
+    budget.reserve(1.0)
+
+    class Client:
+        def repo(self, _: object) -> dict[str, object]:
+            if exhausted:
+                budget.reserve(1.0)
+            raise CrabError("ordinary provider failure")
+
+    monkeypatch.setattr(module, "client_for", lambda _: Client())
+    if exhausted:
+        with pytest.raises(ProviderBudgetError, match="attempt budget exhausted"):
+            module.run()
+    else:
+        assert module.run() == 2
+    assert budget.attempts == 1
+    assert calls == []
+    assert not (tmp_path / "outputs").exists()
+    assert not (tmp_path / "summary").exists()
 
 
 class _Forge:
