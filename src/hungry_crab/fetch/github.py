@@ -81,6 +81,10 @@ class GitHubClient:
         timeout = self.attempt_budget.reserve(self.timeout)
         return opener.open(request, timeout=timeout)
 
+    def _check_completion(self) -> None:
+        if self.attempt_budget is not None:
+            self.attempt_budget.check_completion()
+
     def _retry_wait(self, delay: float) -> None:
         if self.attempt_budget is not None:
             self.attempt_budget.admit_retry_wait(delay)
@@ -137,6 +141,7 @@ class GitHubClient:
             try:
                 with self._open_https(request) as response:
                     body = read_limited(response, MAX_JSON_BYTES, label="GitHub GraphQL response")
+                self._check_completion()
             except (OSError, ResponseTooLargeError) as exc:
                 raise ExternalCommandError(
                     f"GitHub GraphQL query failed: {exc}",
@@ -152,6 +157,7 @@ class GitHubClient:
             or not isinstance(result.get("data"), dict)
         ):
             raise ExternalCommandError("GitHub GraphQL returned errors or incomplete data")
+        self._check_completion()
         return cast(dict[str, Any], result["data"])
 
     def artifact(self, slug: Slug, artifact_id: int) -> bytes:
@@ -253,11 +259,13 @@ class GitHubClient:
             try:
                 with self._open_https(request) as response:
                     raw = read_limited(response, MAX_JSON_BYTES, label="GitHub HTTPS response")
+                    self._check_completion()
                     body = raw.decode("utf-8", errors="replace")
                     try:
                         data = json.loads(body or "null")
                     except ValueError as exc:
                         raise ExternalCommandError(f"GET {url} returned invalid JSON") from exc
+                    self._check_completion()
                     if cache_file:
                         entry = {
                             "body": data,
@@ -281,8 +289,10 @@ class GitHubClient:
                     error_body = b""
                 exc.close()
                 if exc.code == 304 and cached:
+                    self._check_completion()
                     return cached["body"]
                 if exc.code == 404 and allow_missing:
+                    self._check_completion()
                     return None
                 delay = retry_delay(exc, attempt, error_body=error_body)
                 if delay is not None and attempt < self.retries and delay <= self.max_wait:
