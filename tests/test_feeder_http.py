@@ -290,3 +290,74 @@ def test_bounded_304_checks_completion_without_extra_charge(
         with pytest.raises(ProviderBudgetError, match="deadline exhausted"):
             client.get("repos/a/b")
     assert budget.attempts == opener.open.call_count == 1
+
+
+@pytest.mark.parametrize("finished_at", [0.5, 1.0, 2.0])
+def test_bounded_missing_checks_completion_without_extra_charge(
+    finished_at: float, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    now = [0.0]
+    budget = ProviderAttemptBudget(1, 1, clock=lambda: now[0])
+    opener = Mock()
+
+    def missing(*args: object, **kwargs: object) -> Response:
+        now[0] = finished_at
+        raise error(404)
+
+    opener.open.side_effect = missing
+    monkeypatch.setattr(urllib.request, "build_opener", Mock(return_value=opener))
+    client = GitHubClient(prefer_gh=False, attempt_budget=budget)
+    if finished_at < 1:
+        assert client.get("repos/a/b", allow_missing=True) is None
+    else:
+        with pytest.raises(ProviderBudgetError, match="deadline exhausted"):
+            client.get("repos/a/b", allow_missing=True)
+    assert budget.attempts == opener.open.call_count == 1
+
+
+@pytest.mark.parametrize("finished_at", [0.5, 1.0])
+def test_bounded_cache_write_checks_deadline_before_publication(
+    finished_at: float, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    now = [0.0]
+    budget = ProviderAttemptBudget(1, 1, clock=lambda: now[0])
+    opener = Mock()
+    opener.open.return_value = Response({"ok": True})
+    monkeypatch.setattr(urllib.request, "build_opener", Mock(return_value=opener))
+    original_write = Path.write_text
+
+    def slow_write(path: Path, data: str, *, encoding: str | None = None) -> int:
+        written = original_write(path, data, encoding=encoding)
+        now[0] = finished_at
+        return written
+
+    monkeypatch.setattr(Path, "write_text", slow_write)
+    client = GitHubClient(prefer_gh=False, attempt_budget=budget, cache_dir=tmp_path)
+    if finished_at < 1:
+        assert client.get("repos/a/b") == {"ok": True}
+        assert len(list(tmp_path.glob("*.json"))) == 1
+    else:
+        with pytest.raises(ProviderBudgetError, match="deadline exhausted"):
+            client.get("repos/a/b")
+        assert list(tmp_path.iterdir()) == []
+    assert budget.attempts == opener.open.call_count == 1
+
+
+def test_bounded_rest_checks_deadline_after_response_close(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    now = [0.0]
+    budget = ProviderAttemptBudget(1, 1, clock=lambda: now[0])
+
+    class SlowCloseResponse(Response):
+        def close(self) -> None:
+            now[0] = 1.0
+            super().close()
+
+    opener = Mock()
+    opener.open.return_value = SlowCloseResponse({"ok": True})
+    monkeypatch.setattr(urllib.request, "build_opener", Mock(return_value=opener))
+    client = GitHubClient(prefer_gh=False, attempt_budget=budget)
+    with pytest.raises(ProviderBudgetError, match="deadline exhausted"):
+        client.get("repos/a/b")
+    assert budget.attempts == opener.open.call_count == 1
