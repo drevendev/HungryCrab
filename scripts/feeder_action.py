@@ -14,6 +14,7 @@ from hungry_crab.cache import Slug
 from hungry_crab.cli import main
 from hungry_crab.errors import CrabError
 from hungry_crab.fetch.git import GitRunner
+from hungry_crab.fetch.github import GitHubClient
 from hungry_crab.fetch.provider_budget import ProviderBudgetError
 from hungry_crab.fetch.providers import client_for
 from hungry_crab.maw import maw_slug
@@ -45,10 +46,13 @@ def caller_is_private() -> bool | None:
     return None
 
 
-def forge_says_public(slug: Slug) -> bool:
-    """True only when the forge answers and its answer is public; contradictions are not."""
+def forge_says_public(slug: Slug, *, github: GitHubClient | None = None) -> bool:
+    """Use the supplied GitHub client without a cross-forge or unmetered fallback."""
+    if github is not None and slug.host != "github.com":
+        return False
     try:
-        data = client_for(slug).repo(slug)
+        client = github if github is not None else client_for(slug)
+        data = client.repo(slug)
     except ProviderBudgetError:
         # Bounded callers must distinguish refusal from negative visibility evidence.
         raise
@@ -60,7 +64,7 @@ def forge_says_public(slug: Slug) -> bool:
     return data.get("private") is False
 
 
-def prey_is_public(prey: str, *, local: bool) -> bool:
+def prey_is_public(prey: str, *, local: bool, github: GitHubClient | None = None) -> bool:
     """True only when the forge confirms the prey is public; a local checkout never is."""
     if local:
         return False
@@ -68,7 +72,7 @@ def prey_is_public(prey: str, *, local: bool) -> bool:
         slug = Slug.parse(prey)
     except (CrabError, ValueError):
         return False
-    return forge_says_public(slug)
+    return forge_says_public(slug, github=github)
 
 
 def maw_origin(maw: Path) -> Slug | None:
@@ -143,14 +147,14 @@ def maw_in_public_caller(maw: Path) -> bool:
     return tracked is not None and _tracks_a_file(tracked)
 
 
-def _origin_is_public(slug: Slug) -> bool:
+def _origin_is_public(slug: Slug, *, github: GitHubClient | None = None) -> bool:
     """The public calling repository itself, or a repository the forge confirms is public."""
     if _is_caller(slug) and caller_is_private() is False:
         return True
-    return forge_says_public(slug)
+    return forge_says_public(slug, github=github)
 
 
-def maw_is_public(maw: Path) -> bool:
+def maw_is_public(maw: Path, *, github: GitHubClient | None = None) -> bool:
     """True only when the maw is the public calling repository or the forge says it is public.
 
     The maw digest is uploaded beside the prey digest, so a private checkout digested as the maw
@@ -168,7 +172,7 @@ def maw_is_public(maw: Path) -> bool:
     if maw_in_public_caller(maw):
         return True
     slug = maw_origin(maw)
-    return slug is not None and _origin_is_public(slug)
+    return slug is not None and _origin_is_public(slug, github=github)
 
 
 # Bound the number of populated submodules reported in a refusal.
