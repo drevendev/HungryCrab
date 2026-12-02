@@ -139,6 +139,9 @@ def eat(
         if prey.slug
         else GitHubClient(prefer_gh=False, cache_dir=root / "http")
     )
+    provider_budget = client.attempt_budget if isinstance(client, GitHubClient) else None
+    if provider_budget is not None:
+        provider_budget.check_completion()
     maw_license = config.license or detect_in_repo(maw, [], max_header_files=0).spdx
     with acquisition_scope([prey], maw, opts) as budget:
         acquired, maw_wiki = _acquire(prey, maw, opts, root, client, config, log)
@@ -149,6 +152,8 @@ def eat(
                 "disk_bytes": budget.disk_limit,
                 "volume_capacity_bytes": budget.capacity,
             }
+    if provider_budget is not None:
+        provider_budget.check_completion()
     # Feeder exports are deliberately read-only and do not query live maw Issues.
     # compare_for_maw records this as "disabled", never as a successful lookup.
     result, prey_digest, _, _ = compare_for_maw(
@@ -189,6 +194,8 @@ def eat(
             "No prey code was executed."
         ),
     }
+    if provider_budget is not None:
+        provider_budget.check_completion()
     out.parent.mkdir(parents=True, exist_ok=True)
     staged = out.with_name(f".{out.name}-{uuid.uuid4().hex}")
     staged.mkdir()
@@ -203,6 +210,8 @@ def eat(
         (staged / "feeder.json").write_text(
             json.dumps(manifest, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
         )
+        if provider_budget is not None:
+            provider_budget.check_completion()
         if out.exists():
             out.rmdir()  # only an empty output was accepted
         staged.rename(out)
@@ -295,7 +304,15 @@ def _acquire(
             for path in http.rglob("*"):
                 if path.is_file():
                     entries[root / path.relative_to(staged)] = path
-        budget.publish_cache([(source, target) for target, source in entries.items()])
+        # Keep the completion gate inside the rollback-protected cache transaction.
+        entries_to_publish = [(source, target) for target, source in entries.items()]
+        if isinstance(client, GitHubClient) and client.attempt_budget is not None:
+            client.attempt_budget.check_completion()
+            budget.publish_cache(
+                entries_to_publish, check_completion=client.attempt_budget.check_completion
+            )
+        else:
+            budget.publish_cache(entries_to_publish)
         return acquired, maw_wiki
     finally:
         if staged.exists() and not budget.recovery_required:

@@ -20,7 +20,7 @@ import subprocess
 import sys
 import threading
 import uuid
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager, suppress
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -279,7 +279,12 @@ class AcquisitionBudget:
             process_group=True,
         )
 
-    def publish_cache(self, entries: list[tuple[Path, Path]]) -> None:
+    def publish_cache(
+        self,
+        entries: list[tuple[Path, Path]],
+        *,
+        check_completion: Callable[[], None] | None = None,
+    ) -> None:
         """Publish a completed acquisition cohort, rolling back every earlier move on refusal.
 
         Callers retain their staging until this method returns. Unrelated digest generations,
@@ -308,6 +313,8 @@ class AcquisitionBudget:
                 record.flush()
                 os.fsync(record.fileno())
             for index, (source, target) in enumerate(entries):
+                if check_completion is not None:
+                    check_completion()
                 target.parent.mkdir(parents=True, exist_ok=True)
                 if target.exists() or target.is_symlink():
                     previous = backup / str(index)
@@ -315,6 +322,9 @@ class AcquisitionBudget:
                     old.append((previous, target))
                 source.rename(target)
                 published.append((target, source))
+            # Keep backups until the cooperative completion gate has passed.
+            if check_completion is not None:
+                check_completion()
         except BaseException:
             try:
                 for target, source in reversed(published):

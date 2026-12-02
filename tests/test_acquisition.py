@@ -14,6 +14,7 @@ from pathlib import Path
 
 import pytest
 
+from hungry_crab import feeder as feeder_module
 from hungry_crab.cache import Slug, Target, prey_paths
 from hungry_crab.errors import UsageError
 from hungry_crab.feeder import EatOptions, eat
@@ -21,6 +22,8 @@ from hungry_crab.fetch.acquisition import AcquisitionBudget, AcquisitionLimitErr
 from hungry_crab.fetch.bounded import run_bounded
 from hungry_crab.fetch.catch import CatchOptions
 from hungry_crab.fetch.git import git_env
+from hungry_crab.fetch.github import GitHubClient
+from hungry_crab.fetch.provider_budget import ProviderAttemptBudget, ProviderBudgetError
 from hungry_crab.sniff import build_report
 
 
@@ -279,3 +282,72 @@ def test_wiki_failure_or_cancellation_preserves_the_whole_previous_cache(
     assert json.loads(previous.catch_file.read_text()) == old
     assert (previous.digests / "sentinel").read_text() == "keep"
     assert not list(quota.volume.glob(".acquisition-*"))
+
+
+@pytest.mark.parametrize("expiry", ["acquisition", "publication"])
+def test_feeder_preserves_cache_when_deadline_expires_during_acquisition(
+    quota: AcquisitionBudget, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, expiry: str
+) -> None:
+    maw = tmp_path / "maw"
+    maw.mkdir()
+    (maw / ".crab.yml").write_text("license: MIT\n", encoding="utf-8")
+    slug = Slug("fixture", "prey")
+    now = [0.0]
+    provider_budget = ProviderAttemptBudget(1, 10.0, clock=lambda: now[0])
+    client = GitHubClient(prefer_gh=False, attempt_budget=provider_budget)
+    previous = quota.cache / "http" / "fixture.json"
+    previous.parent.mkdir(parents=True)
+    previous.write_bytes(b"previous")
+    other = previous.with_name("other.json")
+    other.write_bytes(b"other previous")
+    out = tmp_path / "bundle"
+    live_moves: list[Path] = []
+    original_rename = Path.rename
+
+    def rename_and_expire(source: Path, target: str | os.PathLike[str]) -> Path:
+        result = original_rename(source, target)
+        if Path(target) in (previous, other) and source.parent.name == "http":
+            live_moves.append(Path(target))
+            if expiry == "publication":
+                now[0] = 10.0
+        return result
+
+    monkeypatch.setattr(Path, "rename", rename_and_expire)
+
+    def acquire_data(
+        _prey: object,
+        _maw: object,
+        _opts: object,
+        root: Path,
+        _client: object,
+        _config: object,
+        _log: object,
+    ) -> tuple[dict[str, object], None]:
+        staged = prey_paths(slug, root)
+        staged.root.mkdir(parents=True)
+        record = {"slug": str(slug), "repo_dir": str(staged.repo)}
+        staged.catch_file.write_text(json.dumps(record), encoding="utf-8")
+        http = root / "http"
+        http.mkdir(exist_ok=True)
+        (http / previous.name).write_bytes(b"replacement")
+        (http / other.name).write_bytes(b"other replacement")
+        if expiry == "acquisition":
+            now[0] = 10.0
+        return {"catch": record.copy()}, None
+
+    monkeypatch.setattr(feeder_module, "_acquire_data", acquire_data)
+    with pytest.raises(ProviderBudgetError, match="deadline exhausted"), quota.scope():
+        eat(
+            Target(slug=slug),
+            maw,
+            EatOptions(cache_root=quota.cache, out=out, wiki=False),
+            github=client,
+        )
+    assert previous.read_bytes() == b"previous"
+    assert other.read_bytes() == b"other previous"
+    assert len(live_moves) == (1 if expiry == "publication" else 0)
+    assert not prey_paths(slug, quota.cache).catch_file.exists()
+    assert not out.exists()
+    assert not list(quota.volume.glob(".acquisition-cohort-*"))
+    assert not list(quota.volume.glob(".acquisition-backup-*"))
+    assert provider_budget.attempts == 0
