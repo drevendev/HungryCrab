@@ -304,10 +304,15 @@ def _acquire(
             for path in http.rglob("*"):
                 if path.is_file():
                     entries[root / path.relative_to(staged)] = path
-        # Do not publish a completed acquisition cohort after the provider deadline.
+        # Keep the completion gate inside the rollback-protected cache transaction.
+        entries_to_publish = [(source, target) for target, source in entries.items()]
         if isinstance(client, GitHubClient) and client.attempt_budget is not None:
             client.attempt_budget.check_completion()
-        budget.publish_cache([(source, target) for target, source in entries.items()])
+            budget.publish_cache(
+                entries_to_publish, check_completion=client.attempt_budget.check_completion
+            )
+        else:
+            budget.publish_cache(entries_to_publish)
         return acquired, maw_wiki
     finally:
         if staged.exists() and not budget.recovery_required:
