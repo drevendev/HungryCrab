@@ -284,8 +284,9 @@ def test_wiki_failure_or_cancellation_preserves_the_whole_previous_cache(
     assert not list(quota.volume.glob(".acquisition-*"))
 
 
+@pytest.mark.parametrize("expiry", ["acquisition", "publication"])
 def test_feeder_preserves_cache_when_deadline_expires_during_acquisition(
-    quota: AcquisitionBudget, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    quota: AcquisitionBudget, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, expiry: str
 ) -> None:
     maw = tmp_path / "maw"
     maw.mkdir()
@@ -297,7 +298,21 @@ def test_feeder_preserves_cache_when_deadline_expires_during_acquisition(
     previous = quota.cache / "http" / "fixture.json"
     previous.parent.mkdir(parents=True)
     previous.write_bytes(b"previous")
+    other = previous.with_name("other.json")
+    other.write_bytes(b"other previous")
     out = tmp_path / "bundle"
+    live_moves: list[Path] = []
+    original_rename = Path.rename
+
+    def rename_and_expire(source: Path, target: str | os.PathLike[str]) -> Path:
+        result = original_rename(source, target)
+        if Path(target) in (previous, other) and source.parent.name == "http":
+            live_moves.append(Path(target))
+            if expiry == "publication":
+                now[0] = 10.0
+        return result
+
+    monkeypatch.setattr(Path, "rename", rename_and_expire)
 
     def acquire_data(
         _prey: object,
@@ -315,7 +330,9 @@ def test_feeder_preserves_cache_when_deadline_expires_during_acquisition(
         http = root / "http"
         http.mkdir(exist_ok=True)
         (http / previous.name).write_bytes(b"replacement")
-        now[0] = 10.0
+        (http / other.name).write_bytes(b"other replacement")
+        if expiry == "acquisition":
+            now[0] = 10.0
         return {"catch": record.copy()}, None
 
     monkeypatch.setattr(feeder_module, "_acquire_data", acquire_data)
@@ -327,6 +344,8 @@ def test_feeder_preserves_cache_when_deadline_expires_during_acquisition(
             github=client,
         )
     assert previous.read_bytes() == b"previous"
+    assert other.read_bytes() == b"other previous"
+    assert len(live_moves) == (1 if expiry == "publication" else 0)
     assert not prey_paths(slug, quota.cache).catch_file.exists()
     assert not out.exists()
     assert not list(quota.volume.glob(".acquisition-cohort-*"))
