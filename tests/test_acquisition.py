@@ -14,6 +14,7 @@ from pathlib import Path
 
 import pytest
 
+from hungry_crab import feeder as feeder_module
 from hungry_crab.cache import Slug, Target, prey_paths
 from hungry_crab.errors import UsageError
 from hungry_crab.feeder import EatOptions, eat
@@ -21,6 +22,8 @@ from hungry_crab.fetch.acquisition import AcquisitionBudget, AcquisitionLimitErr
 from hungry_crab.fetch.bounded import run_bounded
 from hungry_crab.fetch.catch import CatchOptions
 from hungry_crab.fetch.git import git_env
+from hungry_crab.fetch.github import GitHubClient
+from hungry_crab.fetch.provider_budget import ProviderAttemptBudget, ProviderBudgetError
 from hungry_crab.sniff import build_report
 
 
@@ -279,3 +282,53 @@ def test_wiki_failure_or_cancellation_preserves_the_whole_previous_cache(
     assert json.loads(previous.catch_file.read_text()) == old
     assert (previous.digests / "sentinel").read_text() == "keep"
     assert not list(quota.volume.glob(".acquisition-*"))
+
+
+def test_feeder_preserves_cache_when_deadline_expires_during_acquisition(
+    quota: AcquisitionBudget, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    maw = tmp_path / "maw"
+    maw.mkdir()
+    (maw / ".crab.yml").write_text("license: MIT\n", encoding="utf-8")
+    slug = Slug("fixture", "prey")
+    now = [0.0]
+    provider_budget = ProviderAttemptBudget(1, 10.0, clock=lambda: now[0])
+    client = GitHubClient(prefer_gh=False, attempt_budget=provider_budget)
+    previous = quota.cache / "http" / "fixture.json"
+    previous.parent.mkdir(parents=True)
+    previous.write_bytes(b"previous")
+    out = tmp_path / "bundle"
+
+    def acquire_data(
+        _prey: object,
+        _maw: object,
+        _opts: object,
+        root: Path,
+        _client: object,
+        _config: object,
+        _log: object,
+    ) -> tuple[dict[str, object], None]:
+        staged = prey_paths(slug, root)
+        staged.root.mkdir(parents=True)
+        record = {"slug": str(slug), "repo_dir": str(staged.repo)}
+        staged.catch_file.write_text(json.dumps(record), encoding="utf-8")
+        http = root / "http"
+        http.mkdir(exist_ok=True)
+        (http / previous.name).write_bytes(b"replacement")
+        now[0] = 10.0
+        return {"catch": record.copy()}, None
+
+    monkeypatch.setattr(feeder_module, "_acquire_data", acquire_data)
+    with pytest.raises(ProviderBudgetError, match="deadline exhausted"), quota.scope():
+        eat(
+            Target(slug=slug),
+            maw,
+            EatOptions(cache_root=quota.cache, out=out, wiki=False),
+            github=client,
+        )
+    assert previous.read_bytes() == b"previous"
+    assert not prey_paths(slug, quota.cache).catch_file.exists()
+    assert not out.exists()
+    assert not list(quota.volume.glob(".acquisition-cohort-*"))
+    assert not list(quota.volume.glob(".acquisition-backup-*"))
+    assert provider_budget.attempts == 0
