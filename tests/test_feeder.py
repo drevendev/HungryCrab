@@ -198,7 +198,9 @@ def test_bounded_feeder_refuses_expired_budget_before_acquisition(
     assert not out.exists()
 
 
-@pytest.mark.parametrize("case", ["receipt", "checkout", "dirty", "matching"])
+@pytest.mark.parametrize(
+    "case", ["receipt", "checkout", "dirty", "matching", "assume-unchanged", "skip-worktree"]
+)
 def test_expected_prey_sha_checked_before_comparison(
     npm_app: Path,
     pyproject_cli: Path,
@@ -215,6 +217,12 @@ def test_expected_prey_sha_checked_before_comparison(
     receipt = other if case == "receipt" else expected
     if case == "dirty":
         (repo / "untracked.txt").write_text("different bytes", encoding="utf-8")
+    elif case in {"assume-unchanged", "skip-worktree"}:
+        git = GitRunner(repo)
+        tracked = "package.json"
+        git.run("update-index", f"--{case}", "--", tracked)
+        (repo / tracked).write_text("different bytes", encoding="utf-8")
+        assert git.run("diff", "HEAD") == ""
     monkeypatch.setattr(feeder_module, "acquisition_scope", lambda *_args: nullcontext())
     monkeypatch.setattr(
         feeder_module, "_acquire", lambda *_args: ({"catch": {"sha": receipt}}, None)
@@ -231,6 +239,8 @@ def test_expected_prey_sha_checked_before_comparison(
         "receipt": "catch does not match expected prey SHA",
         "checkout": "checkout does not match expected prey SHA",
         "dirty": "checkout is not verifiably clean",
+        "assume-unchanged": "checkout has unverifiable index entries",
+        "skip-worktree": "checkout has unverifiable index entries",
         "matching": "comparison reached",
     }
     with pytest.raises(CrabError, match=messages[case]):
