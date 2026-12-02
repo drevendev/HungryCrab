@@ -112,6 +112,11 @@ def _require_expected_prey(
     observed = git.try_run("rev-parse", "HEAD") if git.is_repo_root() else None
     if observed is None or observed.strip() != expected:
         raise CrabError("Feeder checkout does not match expected prey SHA")
+    # Index flags can conceal modified tracked files from git diff HEAD.
+    # Only ordinary cached entries are admissible for this pinned-prey check.
+    flags = git.try_run("ls-files", "-v", "-z")
+    if flags is None or any(not entry.startswith("H ") for entry in flags.split("\0") if entry):
+        raise CrabError("Feeder expected prey checkout has unverifiable index entries")
     if worktree_fingerprint(git, repo) != "clean":
         raise CrabError("Feeder expected prey checkout is not verifiably clean")
 
