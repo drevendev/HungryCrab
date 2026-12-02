@@ -10,9 +10,10 @@ from typing import Any
 import pytest
 from fixture_builder import git
 
-from hungry_crab.cache import Target
+from hungry_crab.cache import Slug, Target
 from hungry_crab.errors import CrabError, UsageError
 from hungry_crab.feeder import EatOptions, eat
+from hungry_crab.fetch.github import GitHubClient
 from hungry_crab.fetch.provider_budget import ProviderAttemptBudget, ProviderBudgetError
 
 CALLER = "owner/caller"
@@ -250,6 +251,42 @@ def test_visibility_budget_refusal_is_distinct_from_provider_failure(
     assert calls == []
     assert not (tmp_path / "outputs").exists()
     assert not (tmp_path / "summary").exists()
+
+
+def test_injected_visibility_client_shares_budget_without_fallback(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    module, calls = _action(
+        tmp_path,
+        monkeypatch,
+        prey="owner/prey",
+        event={"repository": {"private": False}},
+        maw="other-maw",
+        origin="https://github.com/owner/maw",
+    )
+    budget = ProviderAttemptBudget(1, 10.0, clock=lambda: 0.0)
+    client = GitHubClient(prefer_gh=False, attempt_budget=budget)
+    seen: list[Slug] = []
+
+    def repo(slug: Slug) -> dict[str, object]:
+        budget.reserve(1.0)
+        seen.append(slug)
+        return {"visibility": "public"}
+
+    def forbidden_client(*_args: object, **_kwargs: object) -> None:
+        pytest.fail("injected visibility must not create another client")
+
+    monkeypatch.setattr(client, "repo", repo)
+    monkeypatch.setattr(module, "client_for", forbidden_client)
+    assert module.prey_is_public("owner/prey", local=False, github=client)
+    assert not module.prey_is_public("https://gitlab.com/owner/prey", local=False, github=client)
+    assert not module.prey_is_public("owner/prey", local=True, github=client)
+    with pytest.raises(ProviderBudgetError, match="attempt budget exhausted"):
+        module.maw_is_public(tmp_path / "workspace" / "other-maw", github=client)
+    assert seen == [Slug("owner", "prey")]
+    assert budget.attempts == 1
+    assert calls == []
+    assert not (tmp_path / "outputs").exists()
 
 
 class _Forge:
