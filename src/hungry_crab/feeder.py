@@ -304,6 +304,9 @@ def _acquire(
             for path in http.rglob("*"):
                 if path.is_file():
                     entries[root / path.relative_to(staged)] = path
+        # Do not publish a completed acquisition cohort after the provider deadline.
+        if isinstance(client, GitHubClient) and client.attempt_budget is not None:
+            client.attempt_budget.check_completion()
         budget.publish_cache([(source, target) for target, source in entries.items()])
         return acquired, maw_wiki
     finally:
