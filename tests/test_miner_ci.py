@@ -570,10 +570,29 @@ jobs:
     runs-on: ubuntu-latest
     strategy:
       matrix:
-        os: [ubuntu-latest, windows-latest]
+        os: [ubuntu-latest, ubuntu-22.04]
         include:
           - os: ubuntu-latest
             extra: yes
+    steps:
+      - run: echo ok
+  partial-exclusion:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        exclude:
+          - os: windows-latest
+    steps:
+      - run: echo ok
+  all-excluded:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        os: [ubuntu-latest, ubuntu-22.04]
+        exclude:
+          - os: ubuntu-latest
+          - os: ubuntu-22.04
     steps:
       - run: echo ok
 """,
@@ -588,10 +607,9 @@ jobs:
             cache_root=tmp_path / "cache",
         ),
     )
+    data = read_json(result, "ci.json")
     workflow = next(
-        wf
-        for wf in read_json(result, "ci.json")["workflows"]
-        if wf["path"] == ".github/workflows/matrix.yml"
+        wf for wf in data["workflows"] if wf["path"] == ".github/workflows/matrix.yml"
     )
     jobs = {job["id"]: job["matrix"] for job in workflow["jobs"]}
     dynamic = jobs["dynamic"]
@@ -608,7 +626,30 @@ jobs:
     assert modified["size_status"] == "unknown-modifiers"
     assert modified["include_count"] == 1
 
+    partial = jobs["partial-exclusion"]
+    assert partial["axes"] == {"os": 2}
+    assert partial["base_size"] == 2
+    assert partial["size"] == 1
+    assert partial["size_status"] == "exact"
+    assert partial["exclude_count"] == 1
+
+    empty = jobs["all-excluded"]
+    assert empty["axes"] == {"os": 2}
+    assert empty["base_size"] == 2
+    assert empty["size"] == 0
+    assert empty["size_status"] == "exact"
+    assert empty["exclude_count"] == 2
+
+    # The excluded Windows axis remains a declared runner hint, not evidence of execution.
+    assert "windows-latest" in workflow["runners"]
+    assert data["features"]["windows_runner"] is True
+
     markdown = read_md(result, "ci.md")
     assert "osx?" in markdown
     assert "osxNone" not in markdown
-    assert "osx2" in markdown
+    # Jobs Markdown Matrix cells intentionally summarize declared axes, not survivors.
+    # The JSON size/status fields above carry the exact or unknown cardinality.
+    for job_id in ("literal-modified", "partial-exclusion", "all-excluded"):
+        row = next(line for line in markdown.splitlines() if f"| {job_id} |" in line)
+        assert "| osx2 |" in row
+    assert "windows yes" in markdown
