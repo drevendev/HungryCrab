@@ -159,12 +159,12 @@ def test_failed_exit_preserves_diagnostics_after_incomplete_request_write():
 
 def test_empty_request_is_a_complete_write():
     result = run_bounded(
-        child("import sys; print(len(sys.stdin.buffer.read()))"),
+        child("import sys; sys.stdout.buffer.write(str(len(sys.stdin.buffer.read())).encode())"),
         timeout=5,
         input_data=b"",
     )
     assert result.returncode == 0
-    assert result.stdout == b"0\n"
+    assert result.stdout == b"0"
 
 
 def test_deadline_covers_a_child_that_never_consumes_request_input():
