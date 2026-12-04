@@ -136,6 +136,37 @@ def test_request_input_is_written_while_both_response_pipes_are_drained():
     assert result.stderr == b"e" * 60000
 
 
+def test_successful_exit_refuses_incomplete_request_write():
+    # Larger than pipe capacity: the child cannot accept the entire request
+    # without reading, even if its response looks successful.
+    with pytest.raises(BrokenPipeError, match="before the full request was written"):
+        run_bounded(
+            child("import os; os.close(0); print('{}')"),
+            timeout=5,
+            input_data=b"x" * (2 * 1024 * 1024),
+        )
+
+
+def test_failed_exit_preserves_diagnostics_after_incomplete_request_write():
+    result = run_bounded(
+        child("import os,sys; os.close(0); sys.stderr.write('refused'); sys.exit(3)"),
+        timeout=5,
+        input_data=b"x" * (2 * 1024 * 1024),
+    )
+    assert result.returncode == 3
+    assert result.stderr == b"refused"
+
+
+def test_empty_request_is_a_complete_write():
+    result = run_bounded(
+        child("import sys; print(len(sys.stdin.buffer.read()))"),
+        timeout=5,
+        input_data=b"",
+    )
+    assert result.returncode == 0
+    assert result.stdout == b"0\n"
+
+
 def test_deadline_covers_a_child_that_never_consumes_request_input():
     started = time.monotonic()
     with pytest.raises(subprocess.TimeoutExpired):
