@@ -319,7 +319,9 @@ def _excluded_matrix_size(matrix: dict[Any, Any], base_size: int) -> int | None:
     for exclusion in exclusions:
         if not isinstance(exclusion, dict) or not exclusion:
             return None
-        if any(key not in indices or not _literal_string(value) for key, value in exclusion.items()):
+        if any(
+            key not in indices or not _literal_string(value) for key, value in exclusion.items()
+        ):
             return None
         pairs = sorted((indices[key], value) for key, value in exclusion.items())
         positions = tuple(index for index, _ in pairs)
@@ -329,8 +331,7 @@ def _excluded_matrix_size(matrix: dict[Any, Any], base_size: int) -> int | None:
     # Grouping rows avoids multiplying the enumeration by arbitrary exclusion count.
     return sum(
         not any(
-            tuple(row[index] for index in positions) in keys
-            for positions, keys in patterns.items()
+            tuple(row[index] for index in positions) in keys for positions, keys in patterns.items()
         )
         for row in product(*axes.values())
     )
