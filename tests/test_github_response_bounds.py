@@ -265,6 +265,17 @@ def test_graphql_bounds_both_pipes_before_buffering_the_response(monkeypatch, st
         GitHubClient(timeout=5).graphql("query Q { viewer { login } }", {})
 
 
+def test_graphql_refuses_success_after_incomplete_request_write(monkeypatch):
+    calls = install_fake_gh(monkeypatch, "import os; os.close(0); print('{\"data\":{}}')")
+    with pytest.raises(ExternalCommandError, match="before the full request was written"):
+        GitHubClient(timeout=5).graphql(
+            "query Q($name: String!) { viewer { login } }",
+            {"name": "x" * (2 * 1024 * 1024)},
+        )
+    assert len(calls) == 1
+    assert len(calls[0][1]["input_data"]) > 2 * 1024 * 1024
+
+
 def test_graphql_request_variables_round_trip_through_stdin(monkeypatch):
     install_fake_gh(
         monkeypatch,
