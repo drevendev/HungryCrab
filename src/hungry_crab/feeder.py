@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 import shutil
 import uuid
 from collections.abc import Callable, Iterator
@@ -17,11 +18,12 @@ from . import __version__
 from .budget import is_digest_artifact
 from .cache import Target, cache_root, maw_paths, prey_paths
 from .compare import MEAL_FILES, compare_for_maw
-from .digest import DigestOptions, incomplete_miners
+from .digest import DigestOptions, incomplete_miners, worktree_fingerprint
 from .errors import CrabError, UsageError
 from .fetch.acquisition import CURRENT, AcquisitionBudget
 from .fetch.cache_identity import require_cache_identity
 from .fetch.catch import CatchOptions, catch, catch_wiki, parse_since, rmtree_force
+from .fetch.git import GitRunner
 from .fetch.github import GitHubClient
 from .fetch.providers import RepositoryClient, client_for
 from .licensing.detect import detect_in_repo
@@ -52,6 +54,7 @@ class EatOptions:
     allow_unknown_size: bool = False
     allow_loss: bool = False
     now: datetime | None = None
+    expected_prey_sha: str | None = None
 
 
 @dataclass
@@ -93,6 +96,31 @@ def _copy_digest(source: Path, destination: Path) -> None:
             shutil.copyfile(path, destination / path.name)
 
 
+def _require_expected_prey(
+    prey: Target, root: Path, opts: EatOptions, acquired: dict[str, Any]
+) -> None:
+    """Refuse a mismatched receipt/tree; this check is not a snapshot lease."""
+    expected = opts.expected_prey_sha
+    if expected is None:
+        return
+    assert prey.slug is not None
+    record = acquired.get("catch")
+    if not isinstance(record, dict) or record.get("sha") != expected:
+        raise CrabError("Feeder catch does not match expected prey SHA")
+    repo = prey_paths(prey.slug, root).repo
+    git = GitRunner(repo)
+    observed = git.try_run("rev-parse", "HEAD") if git.is_repo_root() else None
+    if observed is None or observed.strip() != expected:
+        raise CrabError("Feeder checkout does not match expected prey SHA")
+    # Index flags can conceal modified tracked files from git diff HEAD.
+    # Only ordinary cached entries are admissible for this pinned-prey check.
+    flags = git.try_run("ls-files", "-v", "-z")
+    if flags is None or any(not entry.startswith("H ") for entry in flags.split("\0") if entry):
+        raise CrabError("Feeder expected prey checkout has unverifiable index entries")
+    if worktree_fingerprint(git, repo) != "clean":
+        raise CrabError("Feeder expected prey checkout is not verifiably clean")
+
+
 def eat(
     prey: Target,
     maw: Path,
@@ -103,6 +131,14 @@ def eat(
 ) -> EatResult:
     """No model, provider writes or ledger mutations. Only the cache and output are written."""
     opts = options or EatOptions()
+    if opts.expected_prey_sha is not None and (
+        prey.slug is None
+        or prey.path is not None
+        or prey.slug.host != "github.com"
+        or not re.fullmatch(r"[0-9a-f]{40}", opts.expected_prey_sha)
+        or opts.expected_prey_sha == "0" * 40
+    ):
+        raise UsageError("expected prey SHA requires a remote GitHub prey and full nonzero SHA")
     maw = maw.resolve()
     if not maw.is_dir():
         raise UsageError(f"maw directory {maw} does not exist")
@@ -154,6 +190,7 @@ def eat(
             }
     if provider_budget is not None:
         provider_budget.check_completion()
+    _require_expected_prey(prey, root, opts, acquired)
     # Feeder exports are deliberately read-only and do not query live maw Issues.
     # compare_for_maw records this as "disabled", never as a successful lookup.
     result, prey_digest, _, _ = compare_for_maw(
@@ -282,6 +319,7 @@ def _acquire(
             acquired, maw_wiki = _acquire_data(prey, maw, opts, staged, staged_client, config, log)
         finally:
             budget.staging = previous_staging
+        _require_expected_prey(prey, staged, opts, acquired)
         entries: dict[Path, Path] = {}
         if prey.slug:
             source = prey_paths(prey.slug, staged)

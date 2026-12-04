@@ -13,6 +13,7 @@ from contextlib import contextmanager
 from pathlib import Path
 
 import pytest
+from helpers import copy_repo
 
 from hungry_crab import feeder as feeder_module
 from hungry_crab.cache import Slug, Target, prey_paths
@@ -21,7 +22,7 @@ from hungry_crab.feeder import EatOptions, eat
 from hungry_crab.fetch.acquisition import AcquisitionBudget, AcquisitionLimitError
 from hungry_crab.fetch.bounded import run_bounded
 from hungry_crab.fetch.catch import CatchOptions
-from hungry_crab.fetch.git import git_env
+from hungry_crab.fetch.git import GitRunner, git_env
 from hungry_crab.fetch.github import GitHubClient
 from hungry_crab.fetch.provider_budget import ProviderAttemptBudget, ProviderBudgetError
 from hungry_crab.sniff import build_report
@@ -351,3 +352,103 @@ def test_feeder_preserves_cache_when_deadline_expires_during_acquisition(
     assert not list(quota.volume.glob(".acquisition-cohort-*"))
     assert not list(quota.volume.glob(".acquisition-backup-*"))
     assert provider_budget.attempts == 0
+
+
+@pytest.mark.parametrize("case", ["receipt", "checkout", "matching"])
+def test_expected_prey_staging_publication_is_identity_guarded(
+    quota: AcquisitionBudget,
+    npm_app: Path,
+    pyproject_cli: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    case: str,
+) -> None:
+    from hungry_crab.errors import CrabError
+
+    slug = Slug("fixture", "prey")
+    live = prey_paths(slug, quota.cache)
+    fixture = pyproject_cli if case == "checkout" else npm_app
+    old_repo = copy_repo(fixture, live.repo, with_git=True)
+    old_git = GitRunner(old_repo)
+    old_git.run("config", "--local", "remote.origin.url", slug.clone_url)
+    expected = old_git.head_sha()
+    staged_sha = GitRunner(npm_app).head_sha()
+    if case == "checkout":
+        assert staged_sha != expected
+    wrong = "a" * 40 if expected != "a" * 40 else "b" * 40
+    record = {"slug": str(slug), "url": slug.clone_url, "sha": expected}
+    live.catch_file.write_text(json.dumps(record), encoding="utf-8")
+    live.api.mkdir()
+    api_file = live.api / "repo.json"
+    api_file.write_bytes(b"previous API evidence")
+    http = quota.cache / "http" / "fixture.json"
+    http.parent.mkdir()
+    http.write_bytes(b"previous HTTP evidence")
+    before = live.catch_file.read_bytes()
+    out = tmp_path / "bundle"
+
+    def acquire_data(
+        _prey: object,
+        _maw: object,
+        _opts: object,
+        root: Path,
+        _client: object,
+        _config: object,
+        _log: object,
+    ) -> tuple[dict[str, object], None]:
+        staged = prey_paths(slug, root)
+        repo = copy_repo(npm_app, staged.repo, with_git=True)
+        GitRunner(repo).run("config", "--local", "remote.origin.url", slug.clone_url)
+        marker = {"schema": 1, "url": slug.clone_url}
+        (repo / ".git" / "crab-catch.json").write_text(json.dumps(marker), encoding="utf-8")
+        receipt = {**record, "sha": wrong if case == "receipt" else expected}
+        staged.catch_file.write_text(json.dumps(receipt), encoding="utf-8")
+        staged.api.mkdir()
+        (staged.api / api_file.name).write_bytes(b"replacement API evidence")
+        (root / "http").mkdir()
+        (root / "http" / http.name).write_bytes(b"replacement HTTP evidence")
+        return {"catch": receipt.copy()}, None
+
+    class ComparisonReached(Exception):
+        """Stop after admission without running the comparison pipeline."""
+
+    comparison_calls = 0
+
+    def compare_sentinel(*_args: object, **_kwargs: object) -> None:
+        nonlocal comparison_calls
+        comparison_calls += 1
+        if case != "matching":
+            pytest.fail("mismatched prey reached comparison")
+        assert GitRunner(live.repo).head_sha() == expected
+        published = json.loads(live.catch_file.read_text(encoding="utf-8"))
+        assert published == {**record, "repo_dir": str(live.repo)}
+        assert api_file.read_bytes() == b"replacement API evidence"
+        assert http.read_bytes() == b"replacement HTTP evidence"
+        assert not list(quota.volume.glob(".acquisition-cohort-*"))
+        assert not list(quota.volume.glob(".acquisition-backup-*"))
+        raise ComparisonReached
+
+    monkeypatch.setattr(feeder_module, "_acquire_data", acquire_data)
+    monkeypatch.setattr(feeder_module, "compare_for_maw", compare_sentinel)
+    message = (
+        "catch does not match expected prey SHA"
+        if case == "receipt"
+        else "checkout does not match expected prey SHA"
+    )
+    client = GitHubClient(prefer_gh=False)
+    opts = EatOptions(cache_root=quota.cache, out=out, wiki=False, expected_prey_sha=expected)
+    if case == "matching":
+        with pytest.raises(ComparisonReached), quota.scope():
+            eat(Target(slug=slug), pyproject_cli, opts, github=client)
+        assert comparison_calls == 1
+    else:
+        with pytest.raises(CrabError, match=message), quota.scope():
+            eat(Target(slug=slug), pyproject_cli, opts, github=client)
+        assert comparison_calls == 0
+        assert GitRunner(live.repo).head_sha() == expected
+        assert live.catch_file.read_bytes() == before
+        assert api_file.read_bytes() == b"previous API evidence"
+        assert http.read_bytes() == b"previous HTTP evidence"
+    assert not out.exists()
+    assert not list(quota.volume.glob(".acquisition-cohort-*"))
+    assert not list(quota.volume.glob(".acquisition-backup-*"))
