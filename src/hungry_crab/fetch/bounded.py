@@ -113,7 +113,9 @@ def run_bounded(
     stopped = threading.Event()
     finished = (threading.Event(), threading.Event())
     input_finished = threading.Event()
+    input_written = threading.Event()
     if input_data is None:
+        input_written.set()
         input_finished.set()
 
     def send_input() -> None:
@@ -126,6 +128,8 @@ def run_bounded(
                     if not written:
                         raise BrokenPipeError("API transport closed stdin")
                     pending = pending[written:]
+                if not pending:
+                    input_written.set()
         except BrokenPipeError:
             # A failed transport may exit without consuming the request; retain its status.
             pass
@@ -193,7 +197,10 @@ def run_bounded(
             changed.clear()
         stdout, stderr = results
         assert stdout is not None and stderr is not None
-        return subprocess.CompletedProcess(list(command), proc.wait(timeout=1), stdout, stderr)
+        returncode = proc.wait(timeout=1)
+        if returncode == 0 and not input_written.is_set():
+            raise BrokenPipeError("API transport exited before the full request was written")
+        return subprocess.CompletedProcess(list(command), returncode, stdout, stderr)
     finally:
         stopped.set()
         if job is not None:
