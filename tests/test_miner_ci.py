@@ -608,9 +608,7 @@ jobs:
         ),
     )
     data = read_json(result, "ci.json")
-    workflow = next(
-        wf for wf in data["workflows"] if wf["path"] == ".github/workflows/matrix.yml"
-    )
+    workflow = next(wf for wf in data["workflows"] if wf["path"] == ".github/workflows/matrix.yml")
     jobs = {job["id"]: job["matrix"] for job in workflow["jobs"]}
     dynamic = jobs["dynamic"]
     assert dynamic["axes"] == {"os": None, "python": 2}
