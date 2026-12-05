@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 from contextlib import nullcontext
 from pathlib import Path
+from typing import Any
 
 import pytest
 from helpers import copy_repo
@@ -57,6 +58,53 @@ def test_eat_exports_complete_bundle_and_preserves_maw_and_ledger(
         )
     meal = json.loads((result.out_dir / "meal.json").read_text())
     assert meal["prey_digest"] == "prey-digest" and meal["maw_digest"] == "maw-digest"
+
+
+@pytest.mark.parametrize("role", ["meal", "digest", "manifest"])
+@pytest.mark.parametrize("kind", ["directory", "symlink"])
+def test_feeder_refuses_non_regular_export_member(
+    npm_app: Path,
+    pyproject_cli: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    role: str,
+    kind: str,
+) -> None:
+    sentinel = tmp_path / "outside.txt"
+    sentinel.write_bytes(b"not part of the generated bundle")
+    compare = feeder_module.compare_for_maw
+
+    def compare_with_unsafe_member(*args: Any, **kwargs: Any) -> Any:
+        result, prey_digest, ledger, config = compare(*args, **kwargs)
+        assert result.meal_dir is not None
+        if role == "meal":
+            member = result.meal_dir / "menu.md"
+        elif role == "digest":
+            member = prey_digest.out_dir / "inventory.json"
+        else:
+            member = prey_digest.out_dir / "manifest.json"
+        assert member.is_file()
+        member.unlink()
+        if kind == "directory":
+            member.mkdir()
+        else:
+            try:
+                member.symlink_to(sentinel)
+            except OSError:
+                pytest.skip("file symlinks are unavailable on this runner")
+        return result, prey_digest, ledger, config
+
+    monkeypatch.setattr(feeder_module, "compare_for_maw", compare_with_unsafe_member)
+    out = tmp_path / "bundle"
+    with pytest.raises(CrabError, match="Feeder export member must be a regular file"):
+        eat(
+            Target(path=npm_app),
+            pyproject_cli,
+            EatOptions(out=out, cache_root=tmp_path / "cache", wiki=False),
+        )
+    assert not out.exists()
+    assert not list(tmp_path.glob(".bundle-*"))
+    assert sentinel.read_bytes() == b"not part of the generated bundle"
 
 
 def test_feeder_cli_prints_json_and_uses_bounded_defaults(

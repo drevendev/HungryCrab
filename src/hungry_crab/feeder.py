@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import shutil
+import stat
 import uuid
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
@@ -67,7 +68,26 @@ def _noop(_: str) -> None:
     pass
 
 
+def _require_regular_export_member(path: Path) -> None:
+    # This rejects already-present non-regular members, not concurrent path substitution.
+    try:
+        metadata = path.lstat()
+    except OSError as exc:
+        raise CrabError(f"cannot inspect Feeder export member: {path.name}") from exc
+    if (
+        not stat.S_ISREG(metadata.st_mode)
+        or getattr(metadata, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
+    ):
+        raise CrabError(f"Feeder export member must be a regular file: {path.name}")
+
+
+def _copy_regular(source: Path, destination: Path) -> None:
+    _require_regular_export_member(source)
+    shutil.copyfile(source, destination)
+
+
 def _check_digest(path: Path, *, allow_loss: bool) -> dict[str, Any]:
+    _require_regular_export_member(path / "manifest.json")
     data: dict[str, Any] = json.loads((path / "manifest.json").read_text(encoding="utf-8"))
     if incomplete_miners(data):
         raise CrabError("Feeder refuses an incomplete digest")
@@ -77,6 +97,7 @@ def _check_digest(path: Path, *, allow_loss: bool) -> dict[str, Any]:
             "Feeder did not see the whole tree",
             hint="inspect digest coverage or explicitly pass --allow-loss",
         )
+    _require_regular_export_member(path / "wiki.json")
     wiki = json.loads((path / "wiki.json").read_text(encoding="utf-8"))
     if not allow_loss and wiki.get("coverage", {}).get("healthy") is not True:
         raise CrabError(
@@ -89,8 +110,8 @@ def _check_digest(path: Path, *, allow_loss: bool) -> dict[str, Any]:
 def _copy_digest(source: Path, destination: Path) -> None:
     destination.mkdir()
     for path in sorted(source.iterdir()):
-        if is_digest_artifact(path.name) and path.is_file() and not path.is_symlink():
-            shutil.copyfile(path, destination / path.name)
+        if is_digest_artifact(path.name):
+            _copy_regular(path, destination / path.name)
 
 
 def eat(
@@ -201,7 +222,7 @@ def eat(
     staged.mkdir()
     try:
         for name in MEAL_FILES:
-            shutil.copyfile(result.meal_dir / name, staged / name)
+            _copy_regular(result.meal_dir / name, staged / name)
         meal = json.loads((staged / "meal.json").read_text(encoding="utf-8"))
         meal.update(prey_digest="prey-digest", maw_digest="maw-digest")
         (staged / "meal.json").write_text(json.dumps(meal, indent=2) + "\n", encoding="utf-8")
