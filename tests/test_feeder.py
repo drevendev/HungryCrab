@@ -152,6 +152,43 @@ def test_feeder_refuses_inconsistent_staged_digest(
     assert not list(tmp_path.glob(".bundle-*"))
 
 
+@pytest.mark.parametrize("damage_source", [False, True])
+def test_feeder_refuses_same_size_digest_byte_substitution(
+    npm_app: Path,
+    pyproject_cli: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    damage_source: bool,
+) -> None:
+    original_copy = feeder_module._copy_digest
+
+    def change_bytes(member: Path) -> None:
+        before = member.read_bytes()
+        after = before.replace(b"\n", b" ", 1)
+        # Preserve both the byte count and parsed JSON, changing only raw bytes.
+        assert after != before and len(after) == len(before)
+        assert json.loads(after) == json.loads(before)
+        member.write_bytes(after)
+
+    def copy_and_substitute(source: Path, destination: Path) -> None:
+        if destination.name == "prey-digest" and damage_source:
+            change_bytes(source / "inventory.json")
+        original_copy(source, destination)
+        if destination.name == "prey-digest" and not damage_source:
+            change_bytes(destination / "inventory.json")
+
+    monkeypatch.setattr(feeder_module, "_copy_digest", copy_and_substitute)
+    out = tmp_path / "bundle"
+    with pytest.raises(CrabError, match="Feeder staged digest byte hash mismatch"):
+        eat(
+            Target(path=npm_app),
+            pyproject_cli,
+            EatOptions(out=out, cache_root=tmp_path / "cache", wiki=False),
+        )
+    assert not out.exists()
+    assert not list(tmp_path.glob(".bundle-*"))
+
+
 def test_feeder_cli_prints_json_and_uses_bounded_defaults(
     npm_app: Path,
     pyproject_cli: Path,
