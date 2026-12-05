@@ -107,6 +107,45 @@ def test_feeder_refuses_non_regular_export_member(
     assert sentinel.read_bytes() == b"not part of the generated bundle"
 
 
+@pytest.mark.parametrize("case", ["extra-page", "missing-member", "truncated-copy", "manifest"])
+def test_feeder_refuses_inconsistent_staged_digest(
+    npm_app: Path,
+    pyproject_cli: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    case: str,
+) -> None:
+    original_copy = feeder_module._copy_digest
+
+    def copy_and_damage(source: Path, destination: Path) -> None:
+        original_copy(source, destination)
+        if destination.name != "prey-digest":
+            return
+        if case == "extra-page":
+            (destination / "history.999.md").write_text("stale page", encoding="utf-8")
+        elif case == "missing-member":
+            (destination / "inventory.json").unlink()
+        elif case == "truncated-copy":
+            member = destination / "inventory.json"
+            member.write_bytes(member.read_bytes()[:1])
+        else:
+            member = destination / "manifest.json"
+            data = json.loads(member.read_text(encoding="utf-8"))
+            data["warnings"].append("changed after preflight")
+            member.write_text(json.dumps(data), encoding="utf-8")
+
+    monkeypatch.setattr(feeder_module, "_copy_digest", copy_and_damage)
+    out = tmp_path / "bundle"
+    with pytest.raises(CrabError, match="Feeder staged digest"):
+        eat(
+            Target(path=npm_app),
+            pyproject_cli,
+            EatOptions(out=out, cache_root=tmp_path / "cache", wiki=False),
+        )
+    assert not out.exists()
+    assert not list(tmp_path.glob(".bundle-*"))
+
+
 def test_feeder_cli_prints_json_and_uses_bounded_defaults(
     npm_app: Path,
     pyproject_cli: Path,
