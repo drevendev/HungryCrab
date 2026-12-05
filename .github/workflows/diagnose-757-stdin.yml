@@ -1,0 +1,123 @@
+name: Diagnose #757 stdin transport
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/diagnose-757-stdin.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  diagnose:
+    name: "Stdin probe (${{ matrix.os }}, Python ${{ matrix.python }}, ${{ matrix.revision }})"
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+        python: ['3.11', '3.14']
+        revision: ['4b7fa2c893b18e78f0ea4b6787341b66abfd51cc', '933212b6b2bbff3206d19512f576efc3a69d643c']
+        exclude:
+          - os: ubuntu-latest
+            python: '3.11'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ matrix.revision }}
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d
+        with:
+          python-version: ${{ matrix.python }}
+      - run: uv sync --locked --all-extras
+      - name: Observe synthetic stdin failure without changing the transport
+        shell: bash
+        run: |
+          git rev-parse HEAD
+          uv run python - <<'PY'
+          import json
+          import subprocess
+          import sys
+          import threading
+          from unittest.mock import patch
+
+          from hungry_crab.fetch import bounded
+
+          print(sys.version, sys.platform, flush=True)
+          payload = json.dumps({
+              "query": "query Q($name: String!) { viewer { login } }",
+              "variables": {"name": "x" * (2 * 1024 * 1024)},
+          }).encode()
+          real_spawn = subprocess.Popen
+          children = []
+          observations = []
+
+          def spawn(*args, **kwargs):
+              proc = real_spawn(*args, **kwargs)
+              children.append(proc)
+              return proc
+
+          def trace(frame, event, arg):
+              if (
+                  event == "exception"
+                  and frame.f_code.co_filename == bounded.__file__
+                  and frame.f_code.co_name in {"send_input", "drain"}
+              ):
+                  _, exc, _ = arg
+                  if isinstance(exc, OSError):
+                      pending = frame.f_locals.get("pending")
+                      observations.append({
+                          "function": frame.f_code.co_name,
+                          "line": frame.f_lineno,
+                          "exception": type(exc).__name__,
+                          "errno": exc.errno,
+                          "winerror": getattr(exc, "winerror", None),
+                          "remaining_bytes": len(pending) if pending is not None else None,
+                      })
+              return trace
+
+          def probe(label, source, expected_exit, instrument):
+              children.clear()
+              observations.clear()
+              error = None
+              result = None
+              threading.settrace(trace if instrument else None)
+              try:
+                  with patch.object(bounded.subprocess, "Popen", spawn):
+                      try:
+                          result = bounded.run_bounded(
+                              [sys.executable, "-u", "-c", source],
+                              timeout=5,
+                              input_data=payload,
+                          )
+                      except (OSError, subprocess.TimeoutExpired) as exc:
+                          error = {
+                              "type": type(exc).__name__,
+                              "errno": getattr(exc, "errno", None),
+                              "winerror": getattr(exc, "winerror", None),
+                              "message": str(exc),
+                          }
+              finally:
+                  threading.settrace(None)
+              print(json.dumps({
+                  "case": label,
+                  "instrumented": instrument,
+                  "input_bytes": len(payload),
+                  "child_returncode": children[0].returncode if children else None,
+                  "returned": result.returncode if result is not None else None,
+                  "error": error,
+                  "trace": observations,
+              }), flush=True)
+              if expected_exit is None:
+                  assert result is None, "incomplete stdin was accepted"
+              else:
+                  assert result is not None and result.returncode == expected_exit, label
+
+          for instrument in (False, True):
+              for _ in range(5):
+                  probe("early-exit-zero", "import os; os.close(0); print('{\"data\":{}}')", None, instrument)
+              probe("full-input", "import sys; sys.stdin.buffer.read(); print('{}')", 0, instrument)
+          PY
+      - name: Original unchanged regression
+        run: uv run pytest tests/test_github_response_bounds.py::test_graphql_refuses_success_after_incomplete_request_write -vv --tb=long
