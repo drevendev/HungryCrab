@@ -120,7 +120,10 @@ def _check_staged_digest(path: Path, manifest: dict[str, Any]) -> None:
     """Check the closed exported inventory against the pre-copy producer metadata."""
     manifest_path = path / "manifest.json"
     _require_regular_export_member(manifest_path)
-    if read_object(manifest_path) != manifest:
+    # Python container equality conflates booleans and numbers (True == 1).
+    # Compare parsed JSON without depending on member order or whitespace.
+    staged_manifest = read_object(manifest_path)
+    if json.dumps(staged_manifest, sort_keys=True) != json.dumps(manifest, sort_keys=True):
         raise CrabError("Feeder staged digest manifest changed during export")
     entries = manifest.get("files")
     records = manifest.get("miners")
