@@ -60,7 +60,6 @@ def test_eat_exports_complete_bundle_and_preserves_maw_and_ledger(
     assert meal["prey_digest"] == "prey-digest" and meal["maw_digest"] == "maw-digest"
 
 
-
 @pytest.mark.parametrize("role", ["meal", "digest", "manifest"])
 @pytest.mark.parametrize("kind", ["directory", "symlink"])
 def test_feeder_refuses_non_regular_export_member(
