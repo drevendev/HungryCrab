@@ -107,7 +107,9 @@ def test_feeder_refuses_non_regular_export_member(
     assert sentinel.read_bytes() == b"not part of the generated bundle"
 
 
-@pytest.mark.parametrize("case", ["extra-page", "missing-member", "truncated-copy", "manifest"])
+@pytest.mark.parametrize(
+    "case", ["extra-page", "missing-member", "truncated-copy", "manifest", "manifest-bool-int"]
+)
 def test_feeder_refuses_inconsistent_staged_digest(
     npm_app: Path,
     pyproject_cli: Path,
@@ -131,7 +133,11 @@ def test_feeder_refuses_inconsistent_staged_digest(
         else:
             member = destination / "manifest.json"
             data = json.loads(member.read_text(encoding="utf-8"))
-            data["warnings"].append("changed after preflight")
+            if case == "manifest-bool-int":
+                assert data["miners"][0]["ok"] is True
+                data["miners"][0]["ok"] = 1
+            else:
+                data["warnings"].append("changed after preflight")
             member.write_text(json.dumps(data), encoding="utf-8")
 
     monkeypatch.setattr(feeder_module, "_copy_digest", copy_and_damage)
