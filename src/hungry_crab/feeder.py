@@ -15,10 +15,12 @@ from pathlib import Path
 from typing import Any
 
 from . import __version__
-from .budget import is_digest_artifact
+from .artifact_read import read_object
+from .budget import artifact_owner, is_digest_artifact
 from .cache import Target, cache_root, maw_paths, prey_paths
 from .compare import MEAL_FILES, compare_for_maw
 from .digest import DigestOptions, incomplete_miners
+from .digest_integrity import digest_integrity_errors
 from .errors import CrabError, UsageError
 from .fetch.acquisition import CURRENT, AcquisitionBudget
 from .fetch.cache_identity import require_cache_identity
@@ -112,6 +114,61 @@ def _copy_digest(source: Path, destination: Path) -> None:
     for path in sorted(source.iterdir()):
         if is_digest_artifact(path.name):
             _copy_regular(path, destination / path.name)
+
+
+def _check_staged_digest(path: Path, manifest: dict[str, Any]) -> None:
+    """Check the closed exported inventory against the pre-copy producer metadata."""
+    manifest_path = path / "manifest.json"
+    _require_regular_export_member(manifest_path)
+    # Python container equality conflates booleans and numbers (True == 1).
+    # Compare parsed JSON without depending on member order or whitespace.
+    staged_manifest = read_object(manifest_path)
+    if json.dumps(staged_manifest, sort_keys=True) != json.dumps(manifest, sort_keys=True):
+        raise CrabError("Feeder staged digest manifest changed during export")
+    entries = manifest.get("files")
+    records = manifest.get("miners")
+    if not isinstance(entries, list) or not isinstance(records, list):
+        raise CrabError("Feeder digest inventory is malformed")
+    declared: set[str] = set()
+    for entry in entries:
+        if not isinstance(entry, dict) or not isinstance(entry.get("name"), str):
+            raise CrabError("Feeder digest inventory is malformed")
+        name = entry["name"]
+        owner = artifact_owner(name)
+        size = entry.get("bytes")
+        if (
+            owner is None
+            or owner != entry.get("miner")
+            or name in declared
+            or not isinstance(size, int)
+            or isinstance(size, bool)
+            or size < 0
+        ):
+            raise CrabError("Feeder digest inventory has invalid ownership or size")
+        declared.add(name)
+    produced: set[str] = set()
+    for record in records:
+        if not isinstance(record, dict) or not isinstance(record.get("files"), list):
+            raise CrabError("Feeder digest producer inventory is malformed")
+        for name in record["files"]:
+            if (
+                not isinstance(name, str)
+                or artifact_owner(name) is None
+                or artifact_owner(name) != record.get("name")
+                or name in produced
+            ):
+                raise CrabError("Feeder digest producer inventory is malformed")
+            produced.add(name)
+    if (
+        produced != declared
+        or len({name.casefold() for name in declared}) != len(declared)
+        or {member.name for member in path.iterdir()} != declared | {"manifest.json"}
+    ):
+        raise CrabError("Feeder staged digest inventory mismatch")
+    for name in declared:
+        _require_regular_export_member(path / name)
+    if digest_integrity_errors(path, manifest):
+        raise CrabError("Feeder staged digest artifact integrity mismatch")
 
 
 def eat(
@@ -228,6 +285,8 @@ def eat(
         (staged / "meal.json").write_text(json.dumps(meal, indent=2) + "\n", encoding="utf-8")
         _copy_digest(prey_digest.out_dir, staged / "prey-digest")
         _copy_digest(result.maw_dir, staged / "maw-digest")
+        _check_staged_digest(staged / "prey-digest", prey_manifest)
+        _check_staged_digest(staged / "maw-digest", maw_manifest)
         (staged / "feeder.json").write_text(
             json.dumps(manifest, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
         )
