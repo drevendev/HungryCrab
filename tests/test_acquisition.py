@@ -491,3 +491,59 @@ def test_raw_git_requires_positive_byte_limit(tmp_path: Path, limit: int) -> Non
     runner = GitRunner(tmp_path)
     with pytest.raises(ValueError, match="positive integer"):
         runner.run_bytes("cat-file", "blob", "unused", stdout_limit=limit)
+
+
+def test_raw_git_rejects_partial_stdout_on_nonzero_exit(
+    pyproject_cli: Path, quota: AcquisitionBudget
+) -> None:
+    args = ("rev-parse", "HEAD", "refs/heads/crab-missing-raw-test")
+    control = subprocess.run(
+        ["git", *args], cwd=pyproject_cli, check=False, capture_output=True
+    )
+    assert control.returncode != 0
+    assert control.stdout.startswith(
+        subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=pyproject_cli).strip()
+    )
+    runner = GitRunner(pyproject_cli, lazy_fetch=False)
+
+    def verify() -> None:
+        with pytest.raises(ExternalCommandError, match=r"failed \(exit [1-9][0-9]*\)"):
+            runner.run_bytes(*args, stdout_limit=1024)
+
+    verify()
+    with quota.scope():
+        verify()
+
+
+def test_raw_git_cannot_raise_scoped_capture_ceiling(
+    tmp_path: Path, quota: AcquisitionBudget
+) -> None:
+    repo = tmp_path / "raw-ceiling"
+    repo.mkdir()
+    subprocess.run(["git", "init"], cwd=repo, check=True, capture_output=True)
+    ceiling = 8 * 1024 * 1024
+
+    def store(payload: bytes) -> str:
+        return (
+            subprocess.run(
+                ["git", "hash-object", "-w", "--stdin"],
+                cwd=repo,
+                input=payload,
+                check=True,
+                capture_output=True,
+            )
+            .stdout.decode("ascii")
+            .strip()
+        )
+
+    exact = b"x" * ceiling
+    oversized = exact + b"y"
+    exact_blob, oversized_blob = store(exact), store(oversized)
+    runner = GitRunner(repo, lazy_fetch=False)
+    actual = runner.run_bytes("cat-file", "blob", oversized_blob, stdout_limit=ceiling + 1)
+    assert actual == oversized
+    with quota.scope():
+        assert runner.run_bytes("cat-file", "blob", exact_blob, stdout_limit=ceiling + 1) == exact
+        with pytest.raises(ExternalCommandError, match="captured-output limit"):
+            runner.run_bytes("cat-file", "blob", oversized_blob, stdout_limit=ceiling + 1)
+    assert quota.downloaded == 0
