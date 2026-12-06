@@ -17,7 +17,7 @@ from helpers import copy_repo
 
 from hungry_crab import feeder as feeder_module
 from hungry_crab.cache import Slug, Target, prey_paths
-from hungry_crab.errors import UsageError
+from hungry_crab.errors import ExternalCommandError, UsageError
 from hungry_crab.feeder import EatOptions, eat
 from hungry_crab.fetch.acquisition import AcquisitionBudget, AcquisitionLimitError
 from hungry_crab.fetch.bounded import run_bounded
@@ -452,3 +452,38 @@ def test_expected_prey_staging_publication_is_identity_guarded(
     assert not out.exists()
     assert not list(quota.volume.glob(".acquisition-cohort-*"))
     assert not list(quota.volume.glob(".acquisition-backup-*"))
+
+
+def test_raw_git_stdout_preserves_bytes_and_checks_capture_limit(
+    tmp_path: Path, quota: AcquisitionBudget
+) -> None:
+    repo = tmp_path / "raw-objects"
+    repo.mkdir()
+    subprocess.run(["git", "init"], cwd=repo, check=True, capture_output=True)
+    payload = b"\x00\xff\xfe\r\n"
+    blob = subprocess.run(
+        ["git", "hash-object", "-w", "--stdin"],
+        cwd=repo,
+        input=payload,
+        check=True,
+        capture_output=True,
+    ).stdout.decode("ascii").strip()
+    runner = GitRunner(repo, lazy_fetch=False)
+
+    def verify() -> None:
+        assert runner.run_bytes("cat-file", "blob", blob, stdout_limit=len(payload)) == payload
+        with pytest.raises(ExternalCommandError, match="captured-output limit"):
+            runner.run_bytes("cat-file", "blob", blob, stdout_limit=len(payload) - 1)
+        assert runner.run("cat-file", "blob", blob) == payload.decode("utf-8", errors="replace")
+
+    verify()
+    with quota.scope():
+        verify()
+    assert quota.downloaded == 0
+
+
+@pytest.mark.parametrize("limit", [True, 0, -1])
+def test_raw_git_requires_positive_byte_limit(tmp_path: Path, limit: int) -> None:
+    runner = GitRunner(tmp_path)
+    with pytest.raises(ValueError, match="positive integer"):
+        runner.run_bytes("cat-file", "blob", "unused", stdout_limit=limit)
