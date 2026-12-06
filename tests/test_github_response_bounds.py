@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import errno
 import io
 import json
 import os
@@ -155,6 +156,67 @@ def test_failed_exit_preserves_diagnostics_after_incomplete_request_write():
     )
     assert result.returncode == 3
     assert result.stderr == b"refused"
+
+
+@pytest.mark.parametrize(
+    "platform,error_number,exit_code,operation",
+    [
+        ("win32", errno.EINVAL, 0, "write"),
+        ("win32", errno.EINVAL, 3, "write"),
+        ("linux", errno.EINVAL, 0, "write"),
+        ("win32", errno.EIO, 0, "write"),
+        ("win32", errno.EINVAL, 0, "close"),
+    ],
+)
+def test_injected_stdin_error_preserves_fail_closed_contract(
+    monkeypatch, platform, error_number, exit_code, operation
+):
+    real_spawn = bounded.subprocess.Popen
+    failure = OSError(error_number, "synthetic stdin failure")
+    pending_sizes = []
+
+    def spawn(*args, **kwargs):
+        proc = real_spawn(*args, **kwargs)
+        original = proc.stdin
+        assert original is not None
+
+        class Sink:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *exc):
+                original.close()
+                if operation == "close":
+                    raise failure
+
+            def write(self, data):
+                pending_sizes.append(len(data))
+                if operation == "write":
+                    if len(pending_sizes) == 1:
+                        return 1  # Model a short write before the error.
+                    raise failure
+                return len(data)
+
+        proc.stdin = Sink()
+        return proc
+
+    monkeypatch.setattr(bounded, "sys", Mock(platform=platform))
+    monkeypatch.setattr(bounded.subprocess, "Popen", spawn)
+    command = child(f"import sys; sys.stderr.write('refused'); sys.exit({exit_code})")
+    if platform == "win32" and error_number == errno.EINVAL and operation == "write":
+        if exit_code == 0:
+            with pytest.raises(BrokenPipeError, match="before the full request was written") as exc:
+                run_bounded(command, timeout=5, input_data=b"abc")
+            assert exc.value.__cause__ is failure
+        else:
+            result = run_bounded(command, timeout=5, input_data=b"abc")
+            assert result.returncode == exit_code
+            assert result.stderr == b"refused"
+    else:
+        with pytest.raises(OSError) as exc:
+            run_bounded(command, timeout=5, input_data=b"abc")
+        assert exc.value is failure
+    assert pending_sizes == ([3, 2] if operation == "write" else [3])
 
 
 def test_empty_request_is_a_complete_write():
