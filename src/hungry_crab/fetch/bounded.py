@@ -47,6 +47,11 @@ def read_limited(stream: IO[bytes], limit: int, *, label: str) -> bytes:
         body.extend(chunk)
 
 
+def _is_windows_incomplete_write(error: OSError, platform: str) -> bool:
+    """Classify a pending pipe write without platform-specific type narrowing."""
+    return platform == "win32" and error.errno == errno.EINVAL
+
+
 def run_bounded(
     command: Sequence[str],
     *,
@@ -133,7 +138,7 @@ def run_bounded(
                         # Windows may report EINVAL on a pipe write when the child
                         # exits before consuming the request. Keep the write
                         # incomplete and retain the child's actual exit status.
-                        if sys.platform != "win32" or exc.errno != errno.EINVAL:
+                        if not _is_windows_incomplete_write(exc, sys.platform):
                             raise
                         input_write_error = exc
                         break
