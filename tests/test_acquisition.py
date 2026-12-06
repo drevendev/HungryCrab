@@ -497,9 +497,7 @@ def test_raw_git_rejects_partial_stdout_on_nonzero_exit(
     pyproject_cli: Path, quota: AcquisitionBudget
 ) -> None:
     args = ("rev-parse", "HEAD", "refs/heads/crab-missing-raw-test")
-    control = subprocess.run(
-        ["git", *args], cwd=pyproject_cli, check=False, capture_output=True
-    )
+    control = subprocess.run(["git", *args], cwd=pyproject_cli, check=False, capture_output=True)
     assert control.returncode != 0
     assert control.stdout.startswith(
         subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=pyproject_cli).strip()
