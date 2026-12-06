@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import time
+from datetime import UTC, datetime, tzinfo
 from pathlib import Path
 from typing import Any
 
@@ -14,6 +15,20 @@ from hungry_crab import digest as digest_module
 from hungry_crab import mcp_service, mcp_snapshot
 from hungry_crab.errors import CrabError
 from hungry_crab.mcp_service import AnalysisService
+
+
+@pytest.fixture(autouse=True)
+def snapshot_day(monkeypatch: pytest.MonkeyPatch) -> list[datetime]:
+    """Control only the snapshot identity's UTC date, not the monotonic TTL."""
+    current = [datetime(2026, 1, 1, 23, 59, tzinfo=UTC)]
+
+    class SnapshotClock:
+        @staticmethod
+        def now(tz: tzinfo) -> datetime:
+            return current[0].astimezone(tz)
+
+    monkeypatch.setattr(mcp_snapshot, "datetime", SnapshotClock)
+    return current
 
 
 def service_pair(tmp_path: Path) -> tuple[AnalysisService, Path, Path]:
@@ -134,7 +149,7 @@ def test_digest_pages_reuse_snapshot_and_keep_shallow_truth(
         return evidence
 
     # Observe only calls already made by the continuation; no extra Git/evidence reads.
-    # Keep real clocks, real miners and fail-closed production behavior.
+    # Keep the real monotonic clock, real miners and fail-closed production behavior.
     monkeypatch.setattr(mcp_service, "input_identity", observe_inputs)
     monkeypatch.setattr(mcp_snapshot, "evidence_identity", observe_evidence)
     try:
@@ -150,6 +165,27 @@ def test_digest_pages_reuse_snapshot_and_keep_shallow_truth(
     assert page["snapshot"]["reused"]
     assert page["manifest"]["prey"]["shallow"] is True
     assert first["snapshot"]["id"] == page["snapshot"]["id"]
+
+
+def test_utc_day_change_refuses_continuation_and_requires_restart(
+    tmp_path: Path, snapshot_day: list[datetime]
+) -> None:
+    service, prey, _ = service_pair(tmp_path)
+    first = service.digest(str(prey))
+    assert service.snapshots.counters["analyses"] == 1
+    assert service.digest(str(prey), page="inventory.md")["snapshot"]["reused"]
+    before = dict(service.snapshots.counters)
+
+    snapshot_day[0] = datetime(2026, 1, 2, 0, 0, tzinfo=UTC)
+    with pytest.raises(CrabError, match="snapshot"):
+        service.digest(str(prey), page="inventory.md")
+    assert service.snapshots.counters == before
+
+    restarted = service.digest(str(prey))
+    assert not restarted["snapshot"]["reused"]
+    assert restarted["snapshot"]["id"] != first["snapshot"]["id"]
+    assert service.snapshots.counters["analyses"] == 2
+    assert service.digest(str(prey), page="inventory.md")["snapshot"]["reused"]
 
 
 def test_ledger_vote_invalidates_snapshot_without_counting_a_read_timestamp(tmp_path: Path) -> None:
