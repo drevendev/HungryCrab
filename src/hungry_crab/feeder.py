@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 import shutil
+import stat
 import uuid
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
@@ -15,10 +17,12 @@ from pathlib import Path
 from typing import Any
 
 from . import __version__
-from .budget import is_digest_artifact
+from .artifact_read import read_object
+from .budget import artifact_owner, is_digest_artifact
 from .cache import Target, cache_root, maw_paths, prey_paths
 from .compare import MEAL_FILES, compare_for_maw
 from .digest import DigestOptions, incomplete_miners, worktree_fingerprint
+from .digest_integrity import digest_integrity_errors
 from .errors import CrabError, UsageError
 from .fetch.acquisition import CURRENT, AcquisitionBudget
 from .fetch.cache_identity import require_cache_identity
@@ -70,7 +74,26 @@ def _noop(_: str) -> None:
     pass
 
 
+def _require_regular_export_member(path: Path) -> None:
+    # This rejects already-present non-regular members, not concurrent path substitution.
+    try:
+        metadata = path.lstat()
+    except OSError as exc:
+        raise CrabError(f"cannot inspect Feeder export member: {path.name}") from exc
+    if (
+        not stat.S_ISREG(metadata.st_mode)
+        or getattr(metadata, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
+    ):
+        raise CrabError(f"Feeder export member must be a regular file: {path.name}")
+
+
+def _copy_regular(source: Path, destination: Path) -> None:
+    _require_regular_export_member(source)
+    shutil.copyfile(source, destination)
+
+
 def _check_digest(path: Path, *, allow_loss: bool) -> dict[str, Any]:
+    _require_regular_export_member(path / "manifest.json")
     data: dict[str, Any] = json.loads((path / "manifest.json").read_text(encoding="utf-8"))
     if incomplete_miners(data):
         raise CrabError("Feeder refuses an incomplete digest")
@@ -80,6 +103,7 @@ def _check_digest(path: Path, *, allow_loss: bool) -> dict[str, Any]:
             "Feeder did not see the whole tree",
             hint="inspect digest coverage or explicitly pass --allow-loss",
         )
+    _require_regular_export_member(path / "wiki.json")
     wiki = json.loads((path / "wiki.json").read_text(encoding="utf-8"))
     if not allow_loss and wiki.get("coverage", {}).get("healthy") is not True:
         raise CrabError(
@@ -92,8 +116,95 @@ def _check_digest(path: Path, *, allow_loss: bool) -> dict[str, Any]:
 def _copy_digest(source: Path, destination: Path) -> None:
     destination.mkdir()
     for path in sorted(source.iterdir()):
-        if is_digest_artifact(path.name) and path.is_file() and not path.is_symlink():
-            shutil.copyfile(path, destination / path.name)
+        if is_digest_artifact(path.name):
+            _copy_regular(path, destination / path.name)
+
+
+def _declared_digest_inventory(manifest: dict[str, Any]) -> dict[str, int]:
+    """Validate the declared flat producer inventory before opening its members."""
+    entries = manifest.get("files")
+    records = manifest.get("miners")
+    if not isinstance(entries, list) or not isinstance(records, list):
+        raise CrabError("Feeder digest inventory is malformed")
+    declared: dict[str, int] = {}
+    for entry in entries:
+        if not isinstance(entry, dict) or not isinstance(entry.get("name"), str):
+            raise CrabError("Feeder digest inventory is malformed")
+        name = entry["name"]
+        owner = artifact_owner(name)
+        size = entry.get("bytes")
+        if (
+            owner is None
+            or owner != entry.get("miner")
+            or name in declared
+            or not isinstance(size, int)
+            or isinstance(size, bool)
+            or size < 0
+        ):
+            raise CrabError("Feeder digest inventory has invalid ownership or size")
+        declared[name] = size
+    produced: set[str] = set()
+    for record in records:
+        if not isinstance(record, dict) or not isinstance(record.get("files"), list):
+            raise CrabError("Feeder digest producer inventory is malformed")
+        for name in record["files"]:
+            if (
+                not isinstance(name, str)
+                or artifact_owner(name) is None
+                or artifact_owner(name) != record.get("name")
+                or name in produced
+            ):
+                raise CrabError("Feeder digest producer inventory is malformed")
+            produced.add(name)
+    if produced != set(declared) or len({name.casefold() for name in declared}) != len(declared):
+        raise CrabError("Feeder digest inventory mismatch")
+    return declared
+
+
+def _digest_member_hashes(path: Path, declared: dict[str, int]) -> dict[str, str]:
+    """Hash raw member bytes, reading at most the declared size plus one byte."""
+    hashes: dict[str, str] = {}
+    for name, size in sorted(declared.items()):
+        member = path / name
+        _require_regular_export_member(member)
+        digest = hashlib.sha256()
+        try:
+            with member.open("rb") as stream:
+                remaining = size
+                while remaining:
+                    chunk = stream.read(min(remaining, 1024 * 1024))
+                    if not chunk:
+                        raise CrabError("Feeder digest member size changed during export")
+                    digest.update(chunk)
+                    remaining -= len(chunk)
+                if stream.read(1):
+                    raise CrabError("Feeder digest member size changed during export")
+        except OSError as exc:
+            raise CrabError(f"cannot hash Feeder digest member: {name}") from exc
+        hashes[name] = digest.hexdigest()
+    return hashes
+
+
+def _check_staged_digest(
+    path: Path, manifest: dict[str, Any], expected_hashes: dict[str, str]
+) -> None:
+    """Check staged members against pre-copy metadata and observed source bytes."""
+    manifest_path = path / "manifest.json"
+    _require_regular_export_member(manifest_path)
+    # Python container equality conflates booleans and numbers (True == 1).
+    # Compare parsed JSON without depending on member order or whitespace.
+    staged_manifest = read_object(manifest_path)
+    if json.dumps(staged_manifest, sort_keys=True) != json.dumps(manifest, sort_keys=True):
+        raise CrabError("Feeder staged digest manifest changed during export")
+    declared = _declared_digest_inventory(manifest)
+    if {member.name for member in path.iterdir()} != set(declared) | {"manifest.json"}:
+        raise CrabError("Feeder staged digest inventory mismatch")
+    for name in declared:
+        _require_regular_export_member(path / name)
+    if digest_integrity_errors(path, manifest):
+        raise CrabError("Feeder staged digest artifact integrity mismatch")
+    if _digest_member_hashes(path, declared) != expected_hashes:
+        raise CrabError("Feeder staged digest byte hash mismatch")
 
 
 def _require_expected_prey(
@@ -214,6 +325,12 @@ def eat(
     assert result.maw_dir is not None and result.meal_dir is not None
     prey_manifest = _check_digest(prey_digest.out_dir, allow_loss=opts.allow_loss)
     maw_manifest = _check_digest(result.maw_dir, allow_loss=opts.allow_loss)
+    # Bind the later copies to observed source bytes, not just sizes or parsed JSON.
+    # This is not a trusted generation receipt or a concurrent-writer fence.
+    prey_hashes = _digest_member_hashes(
+        prey_digest.out_dir, _declared_digest_inventory(prey_manifest)
+    )
+    maw_hashes = _digest_member_hashes(result.maw_dir, _declared_digest_inventory(maw_manifest))
     manifest = {
         "schema": FEEDER_SCHEMA,
         "crab_version": __version__,
@@ -238,12 +355,14 @@ def eat(
     staged.mkdir()
     try:
         for name in MEAL_FILES:
-            shutil.copyfile(result.meal_dir / name, staged / name)
+            _copy_regular(result.meal_dir / name, staged / name)
         meal = json.loads((staged / "meal.json").read_text(encoding="utf-8"))
         meal.update(prey_digest="prey-digest", maw_digest="maw-digest")
         (staged / "meal.json").write_text(json.dumps(meal, indent=2) + "\n", encoding="utf-8")
         _copy_digest(prey_digest.out_dir, staged / "prey-digest")
         _copy_digest(result.maw_dir, staged / "maw-digest")
+        _check_staged_digest(staged / "prey-digest", prey_manifest, prey_hashes)
+        _check_staged_digest(staged / "maw-digest", maw_manifest, maw_hashes)
         (staged / "feeder.json").write_text(
             json.dumps(manifest, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
         )

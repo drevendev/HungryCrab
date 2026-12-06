@@ -6,6 +6,7 @@ from __future__ import annotations
 import json
 import re
 from collections.abc import Mapping
+from itertools import product
 from typing import Any
 
 import yaml
@@ -286,12 +287,60 @@ def _runs_on(raw: object) -> str:
     return "?"
 
 
-def _matrix(strategy: object) -> dict[str, Any] | None:
-    """Only claim exact cardinality for a literal Cartesian matrix without modifiers.
+def _literal_string(value: object) -> bool:
+    return isinstance(value, str) and "${{" not in value and "}}" not in value
 
-    GitHub's include/exclude semantics can amend existing rows or add/remove rows;
-    their lengths are not an adjustment to the Cartesian product. Expressions and
-    unsupported axis shapes must never be counted as singleton values.
+
+def _excluded_matrix_size(matrix: dict[Any, Any], base_size: int) -> int | None:
+    """Count the bounded string-only exclusion subset, not arbitrary Actions expressions."""
+    if "include" in matrix or base_size > 256:
+        return None
+    axes: dict[str, list[str]] = {}
+    for key, values in matrix.items():
+        if key == "exclude":
+            continue
+        if (
+            not isinstance(key, str)
+            or not key
+            or not _literal_string(key)
+            or not isinstance(values, list)
+            or not all(_literal_string(value) for value in values)
+            or len(set(values)) != len(values)
+        ):
+            return None
+        axes[key] = values
+    if not 1 <= len(axes) <= 8:
+        return None
+    exclusions = matrix.get("exclude")
+    if not isinstance(exclusions, list):
+        return None
+    indices = {key: index for index, key in enumerate(axes)}
+    patterns: dict[tuple[int, ...], set[tuple[str, ...]]] = {}
+    for exclusion in exclusions:
+        if not isinstance(exclusion, dict) or not exclusion:
+            return None
+        if any(
+            key not in indices or not _literal_string(value) for key, value in exclusion.items()
+        ):
+            return None
+        pairs = sorted((indices[key], value) for key, value in exclusion.items())
+        positions = tuple(index for index, _ in pairs)
+        values_key = tuple(value for _, value in pairs)
+        patterns.setdefault(positions, set()).add(values_key)
+    # At most 256 assignments and 2**8 - 1 distinct nonempty axis subsets.
+    # Grouping rows avoids multiplying the enumeration by arbitrary exclusion count.
+    return sum(
+        not any(
+            tuple(row[index] for index in positions) in keys for positions, keys in patterns.items()
+        )
+        for row in product(*axes.values())
+    )
+
+
+def _matrix(strategy: object, *, unambiguous: bool = True) -> dict[str, Any] | None:
+    """Report exact cardinality only for a Cartesian or supported literal exclusion matrix.
+
+    Include and unsupported axis/modifier shapes retain explicit uncertainty.
     """
     if not isinstance(strategy, dict):
         return None
@@ -318,17 +367,19 @@ def _matrix(strategy: object) -> dict[str, Any] | None:
     if not axes:
         base_size = None
     has_modifiers = "include" in matrix or "exclude" in matrix
+    size = base_size
     if base_size is None:
         size_status = "unknown-axes"
     elif has_modifiers:
-        size_status = "unknown-modifiers"
+        size = _excluded_matrix_size(matrix, base_size) if unambiguous else None
+        size_status = "exact" if size is not None else "unknown-modifiers"
     else:
         size_status = "exact"
     include = matrix.get("include")
     exclude = matrix.get("exclude")
     return {
         "axes": axes,
-        "size": base_size if size_status == "exact" else None,
+        "size": size,
         "base_size": base_size,
         "size_status": size_status,
         "include_count": len(include) if isinstance(include, list) else None,
@@ -436,7 +487,53 @@ def _charge_yaml_expansion(root: Node) -> None:
             raise YamlExpansionError(f"aliases expand past {_MAX_YAML_EXPANSION} nodes")
 
 
-def load_prey_yaml(text: str) -> object:
+def _raw_child(node: Node | None, name: str) -> Node | None:
+    """Find one unambiguous path component before SafeLoader flattens mappings."""
+    if not isinstance(node, MappingNode):
+        return None
+    matches: list[Node] = []
+    for key, value in node.value:
+        if key.tag == _YAML_MERGE_TAG:
+            return None
+        if isinstance(key, ScalarNode) and key.value == name:
+            if key.tag != "tag:yaml.org,2002:str":
+                return None
+            matches.append(value)
+    return matches[0] if len(matches) == 1 else None
+
+
+def _raw_string_mapping(node: Node | None) -> dict[str, Node] | None:
+    if not isinstance(node, MappingNode):
+        return None
+    values: dict[str, Node] = {}
+    for key, value in node.value:
+        if (
+            not isinstance(key, ScalarNode)
+            or key.tag != "tag:yaml.org,2002:str"
+            or key.value in values
+        ):
+            return None
+        values[key.value] = value
+    return values
+
+
+def _literal_matrix_jobs(root: Node) -> set[str]:
+    """Only enable exclusion exactness where raw mappings were not collapsed or merged."""
+    jobs = _raw_string_mapping(_raw_child(root, "jobs"))
+    eligible: set[str] = set()
+    for name, job in (jobs or {}).items():
+        matrix = _raw_string_mapping(_raw_child(_raw_child(job, "strategy"), "matrix"))
+        if matrix is None:
+            continue
+        exclusions = matrix.get("exclude")
+        if isinstance(exclusions, SequenceNode) and all(
+            _raw_string_mapping(row) is not None for row in exclusions.value
+        ):
+            eligible.add(name)
+    return eligible
+
+
+def load_prey_yaml(text: str, *, literal_matrix_jobs: set[str] | None = None) -> object:
     """``yaml.safe_load``, refusing a document that would expand past the budget.
 
     The expansion is charged on the composed node graph, before anything is built: merge keys
@@ -449,6 +546,8 @@ def load_prey_yaml(text: str) -> object:
         if node is None:
             return None
         _charge_yaml_expansion(node)
+        if literal_matrix_jobs is not None:
+            literal_matrix_jobs.update(_literal_matrix_jobs(node))
         loaded: object = loader.construct_document(node)
         return loaded
     finally:
@@ -489,7 +588,8 @@ def _script_commands(run: str, scripts: Mapping[str, str]) -> tuple[list[str], l
 def parse_workflow(
     text: str, path: str, *, scripts: Mapping[str, str] | None = None
 ) -> dict[str, Any] | None:
-    loaded = load_prey_yaml(text)
+    literal_matrix_jobs: set[str] = set()
+    loaded = load_prey_yaml(text, literal_matrix_jobs=literal_matrix_jobs)
     if not isinstance(loaded, dict):
         return None
     raw_on = loaded.get("on", loaded.get(True))
@@ -595,7 +695,10 @@ def parse_workflow(
                     "name": str(job.get("name")) if job.get("name") else None,
                     "runs_on": runs_on,
                     "needs": job.get("needs") if isinstance(job.get("needs"), list | str) else None,
-                    "matrix": _matrix(job.get("strategy")),
+                    "matrix": _matrix(
+                        job.get("strategy"),
+                        unambiguous=isinstance(job_id, str) and job_id in literal_matrix_jobs,
+                    ),
                     "uses": job_uses if isinstance(job_uses, str) else None,
                     "steps": len(steps),
                     "step_uses": step_uses,

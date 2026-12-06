@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import errno
 import math
 import os
 import signal
@@ -44,6 +45,11 @@ def read_limited(stream: IO[bytes], limit: int, *, label: str) -> bytes:
         if len(chunk) > limit - len(body):
             raise ResponseTooLargeError(f"{label} exceeds {limit} bytes")
         body.extend(chunk)
+
+
+def _is_windows_incomplete_write(error: OSError, platform: str) -> bool:
+    """Classify a pending pipe write without platform-specific type narrowing."""
+    return platform == "win32" and error.errno == errno.EINVAL
 
 
 def run_bounded(
@@ -113,19 +119,34 @@ def run_bounded(
     stopped = threading.Event()
     finished = (threading.Event(), threading.Event())
     input_finished = threading.Event()
+    input_written = threading.Event()
+    input_write_error: OSError | None = None
     if input_data is None:
+        input_written.set()
         input_finished.set()
 
     def send_input() -> None:
+        nonlocal input_write_error
         assert proc.stdin is not None and input_data is not None
         try:
             with proc.stdin as sink:
                 pending = memoryview(input_data)
                 while pending and not stopped.is_set():
-                    written = sink.write(pending)
+                    try:
+                        written = sink.write(pending)
+                    except OSError as exc:
+                        # Windows may report EINVAL on a pipe write when the child
+                        # exits before consuming the request. Keep the write
+                        # incomplete and retain the child's actual exit status.
+                        if not _is_windows_incomplete_write(exc, sys.platform):
+                            raise
+                        input_write_error = exc
+                        break
                     if not written:
                         raise BrokenPipeError("API transport closed stdin")
                     pending = pending[written:]
+                if not pending:
+                    input_written.set()
         except BrokenPipeError:
             # A failed transport may exit without consuming the request; retain its status.
             pass
@@ -193,7 +214,12 @@ def run_bounded(
             changed.clear()
         stdout, stderr = results
         assert stdout is not None and stderr is not None
-        return subprocess.CompletedProcess(list(command), proc.wait(timeout=1), stdout, stderr)
+        returncode = proc.wait(timeout=1)
+        if returncode == 0 and not input_written.is_set():
+            raise BrokenPipeError(
+                "API transport exited before the full request was written"
+            ) from input_write_error
+        return subprocess.CompletedProcess(list(command), returncode, stdout, stderr)
     finally:
         stopped.set()
         if job is not None:

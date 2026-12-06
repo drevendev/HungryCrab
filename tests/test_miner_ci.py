@@ -414,8 +414,96 @@ def test_matrix_modifiers_do_not_fabricate_exact_size() -> None:
     assert excluded is not None
     assert excluded["base_size"] == 2
     assert excluded["exclude_count"] == 1
-    assert excluded["size"] is None
-    assert excluded["size_status"] == "unknown-modifiers"
+    assert excluded["size"] == 1
+    assert excluded["size_status"] == "exact"
+
+
+def test_matrix_literal_exclusions_count_each_assignment_once() -> None:
+    matrix = _matrix(
+        {
+            "matrix": {
+                "os": ["linux", "windows"],
+                "python": ["3.11", "3.14"],
+                "exclude": [
+                    {"os": "windows"},
+                    {"os": "windows"},
+                    {"os": "windows", "python": "3.11"},
+                    {"os": "linux", "python": "3.14"},
+                    {"os": "macos"},
+                ],
+            },
+            "fail-fast": False,
+        }
+    )
+    assert matrix is not None
+    assert matrix["base_size"] == 4
+    assert matrix["size"] == 1
+    assert matrix["size_status"] == "exact"
+    assert matrix["exclude_count"] == 5
+    assert matrix["fail_fast"] is False
+
+
+def test_matrix_literal_exclusions_empty_and_zero_survivors() -> None:
+    for axes, exclusions in [
+        ({"os": [], "python": ["3.11"]}, [{"os": "windows"}]),
+        ({"os": ["linux"]}, [{"os": "linux"}]),
+    ]:
+        matrix = _matrix({"matrix": {**axes, "exclude": exclusions}})
+        assert matrix is not None
+        assert matrix["size"] == 0
+        assert matrix["size_status"] == "exact"
+
+
+def test_matrix_literal_exclusions_refuse_unsupported_inputs() -> None:
+    cases = [
+        {"os": ["linux", "linux"], "exclude": []},
+        {"os": [1, 2], "exclude": []},
+        {"os": ["linux"], "exclude": [{}]},
+        {"os": ["linux"], "exclude": [{"unknown": "linux"}]},
+        {"os": ["linux"], "exclude": [{"os": "${{ inputs.os }}"}]},
+        {"os": ["linux"], "exclude": [{"os": True}]},
+        {"os": ["linux"], "exclude": "linux"},
+        {"": ["linux"], "exclude": []},
+        {**{f"axis{i}": ["x"] for i in range(9)}, "exclude": []},
+        {"os": [str(i) for i in range(257)], "exclude": []},
+    ]
+    for raw in cases:
+        matrix = _matrix({"matrix": raw})
+        assert matrix is not None
+        assert matrix["size"] is None
+        assert matrix["size_status"] == "unknown-modifiers"
+    boundary = _matrix({"matrix": {"os": [str(i) for i in range(256)], "exclude": []}})
+    assert boundary is not None
+    assert boundary["size"] == 256
+
+
+def test_parse_workflow_exclusions_require_unambiguous_raw_mappings() -> None:
+    template = """name: Literal exclusions
+on: push
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+{matrix}
+    steps:
+      - run: echo ok
+"""
+    plain = "        os: [linux, windows]\n        exclude: [{os: windows}]"
+    cases = [
+        (plain, 1),
+        (plain.replace("{os: windows}", "{os: linux, os: windows}"), None),
+        (plain.replace("os: [linux, windows]", "os: [linux]\n        os: [linux, windows]"), None),
+        (plain + "\n        exclude: [{os: linux}]", None),
+        (plain.replace("{os: windows}", "{<<: {os: windows}}"), None),
+    ]
+    for raw, expected in cases:
+        parsed = parse_workflow(template.format(matrix=raw), ".github/workflows/exclude.yml")
+        assert parsed is not None
+        matrix = parsed["jobs"][0]["matrix"]
+        assert matrix["base_size"] == 2
+        assert matrix["size"] == expected
+        assert matrix["size_status"] == ("exact" if expected is not None else "unknown-modifiers")
 
 
 def test_matrix_unsupported_values_are_unknown_not_singletons() -> None:
@@ -482,10 +570,29 @@ jobs:
     runs-on: ubuntu-latest
     strategy:
       matrix:
-        os: [ubuntu-latest, windows-latest]
+        os: [ubuntu-latest, ubuntu-22.04]
         include:
           - os: ubuntu-latest
             extra: yes
+    steps:
+      - run: echo ok
+  partial-exclusion:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        exclude:
+          - os: windows-latest
+    steps:
+      - run: echo ok
+  all-excluded:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        os: [ubuntu-latest, ubuntu-22.04]
+        exclude:
+          - os: ubuntu-latest
+          - os: ubuntu-22.04
     steps:
       - run: echo ok
 """,
@@ -500,11 +607,8 @@ jobs:
             cache_root=tmp_path / "cache",
         ),
     )
-    workflow = next(
-        wf
-        for wf in read_json(result, "ci.json")["workflows"]
-        if wf["path"] == ".github/workflows/matrix.yml"
-    )
+    data = read_json(result, "ci.json")
+    workflow = next(wf for wf in data["workflows"] if wf["path"] == ".github/workflows/matrix.yml")
     jobs = {job["id"]: job["matrix"] for job in workflow["jobs"]}
     dynamic = jobs["dynamic"]
     assert dynamic["axes"] == {"os": None, "python": 2}
@@ -520,7 +624,30 @@ jobs:
     assert modified["size_status"] == "unknown-modifiers"
     assert modified["include_count"] == 1
 
+    partial = jobs["partial-exclusion"]
+    assert partial["axes"] == {"os": 2}
+    assert partial["base_size"] == 2
+    assert partial["size"] == 1
+    assert partial["size_status"] == "exact"
+    assert partial["exclude_count"] == 1
+
+    empty = jobs["all-excluded"]
+    assert empty["axes"] == {"os": 2}
+    assert empty["base_size"] == 2
+    assert empty["size"] == 0
+    assert empty["size_status"] == "exact"
+    assert empty["exclude_count"] == 2
+
+    # The excluded Windows axis remains a declared runner hint, not evidence of execution.
+    assert "windows-latest" in workflow["runners"]
+    assert data["features"]["windows_runner"] is True
+
     markdown = read_md(result, "ci.md")
     assert "osx?" in markdown
     assert "osxNone" not in markdown
-    assert "osx2" in markdown
+    # Jobs Markdown Matrix cells intentionally summarize declared axes, not survivors.
+    # The JSON size/status fields above carry the exact or unknown cardinality.
+    for job_id in ("literal-modified", "partial-exclusion", "all-excluded"):
+        row = next(line for line in markdown.splitlines() if f"| {job_id} |" in line)
+        assert "| osx2 |" in row
+    assert "windows yes" in markdown

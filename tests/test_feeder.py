@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 from contextlib import nullcontext
 from pathlib import Path
+from typing import Any
 
 import pytest
 from helpers import copy_repo
@@ -58,6 +59,135 @@ def test_eat_exports_complete_bundle_and_preserves_maw_and_ledger(
         )
     meal = json.loads((result.out_dir / "meal.json").read_text())
     assert meal["prey_digest"] == "prey-digest" and meal["maw_digest"] == "maw-digest"
+
+
+@pytest.mark.parametrize("role", ["meal", "digest", "manifest"])
+@pytest.mark.parametrize("kind", ["directory", "symlink"])
+def test_feeder_refuses_non_regular_export_member(
+    npm_app: Path,
+    pyproject_cli: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    role: str,
+    kind: str,
+) -> None:
+    sentinel = tmp_path / "outside.txt"
+    sentinel.write_bytes(b"not part of the generated bundle")
+    compare = feeder_module.compare_for_maw
+
+    def compare_with_unsafe_member(*args: Any, **kwargs: Any) -> Any:
+        result, prey_digest, ledger, config = compare(*args, **kwargs)
+        assert result.meal_dir is not None
+        if role == "meal":
+            member = result.meal_dir / "menu.md"
+        elif role == "digest":
+            member = prey_digest.out_dir / "inventory.json"
+        else:
+            member = prey_digest.out_dir / "manifest.json"
+        assert member.is_file()
+        member.unlink()
+        if kind == "directory":
+            member.mkdir()
+        else:
+            try:
+                member.symlink_to(sentinel)
+            except OSError:
+                pytest.skip("file symlinks are unavailable on this runner")
+        return result, prey_digest, ledger, config
+
+    monkeypatch.setattr(feeder_module, "compare_for_maw", compare_with_unsafe_member)
+    out = tmp_path / "bundle"
+    with pytest.raises(CrabError, match="Feeder export member must be a regular file"):
+        eat(
+            Target(path=npm_app),
+            pyproject_cli,
+            EatOptions(out=out, cache_root=tmp_path / "cache", wiki=False),
+        )
+    assert not out.exists()
+    assert not list(tmp_path.glob(".bundle-*"))
+    assert sentinel.read_bytes() == b"not part of the generated bundle"
+
+
+@pytest.mark.parametrize(
+    "case", ["extra-page", "missing-member", "truncated-copy", "manifest", "manifest-bool-int"]
+)
+def test_feeder_refuses_inconsistent_staged_digest(
+    npm_app: Path,
+    pyproject_cli: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    case: str,
+) -> None:
+    original_copy = feeder_module._copy_digest
+
+    def copy_and_damage(source: Path, destination: Path) -> None:
+        original_copy(source, destination)
+        if destination.name != "prey-digest":
+            return
+        if case == "extra-page":
+            (destination / "history.999.md").write_text("stale page", encoding="utf-8")
+        elif case == "missing-member":
+            (destination / "inventory.json").unlink()
+        elif case == "truncated-copy":
+            member = destination / "inventory.json"
+            member.write_bytes(member.read_bytes()[:1])
+        else:
+            member = destination / "manifest.json"
+            data = json.loads(member.read_text(encoding="utf-8"))
+            if case == "manifest-bool-int":
+                assert data["miners"][0]["ok"] is True
+                data["miners"][0]["ok"] = 1
+            else:
+                data["warnings"].append("changed after preflight")
+            member.write_text(json.dumps(data), encoding="utf-8")
+
+    monkeypatch.setattr(feeder_module, "_copy_digest", copy_and_damage)
+    out = tmp_path / "bundle"
+    with pytest.raises(CrabError, match="Feeder staged digest"):
+        eat(
+            Target(path=npm_app),
+            pyproject_cli,
+            EatOptions(out=out, cache_root=tmp_path / "cache", wiki=False),
+        )
+    assert not out.exists()
+    assert not list(tmp_path.glob(".bundle-*"))
+
+
+@pytest.mark.parametrize("damage_source", [False, True])
+def test_feeder_refuses_same_size_digest_byte_substitution(
+    npm_app: Path,
+    pyproject_cli: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    damage_source: bool,
+) -> None:
+    original_copy = feeder_module._copy_digest
+
+    def change_bytes(member: Path) -> None:
+        before = member.read_bytes()
+        after = before.replace(b"\n", b" ", 1)
+        # Preserve both the byte count and parsed JSON, changing only raw bytes.
+        assert after != before and len(after) == len(before)
+        assert json.loads(after) == json.loads(before)
+        member.write_bytes(after)
+
+    def copy_and_substitute(source: Path, destination: Path) -> None:
+        if destination.name == "prey-digest" and damage_source:
+            change_bytes(source / "inventory.json")
+        original_copy(source, destination)
+        if destination.name == "prey-digest" and not damage_source:
+            change_bytes(destination / "inventory.json")
+
+    monkeypatch.setattr(feeder_module, "_copy_digest", copy_and_substitute)
+    out = tmp_path / "bundle"
+    with pytest.raises(CrabError, match="Feeder staged digest byte hash mismatch"):
+        eat(
+            Target(path=npm_app),
+            pyproject_cli,
+            EatOptions(out=out, cache_root=tmp_path / "cache", wiki=False),
+        )
+    assert not out.exists()
+    assert not list(tmp_path.glob(".bundle-*"))
 
 
 def test_feeder_cli_prints_json_and_uses_bounded_defaults(
