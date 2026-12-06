@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import errno
 import math
 import os
 import signal
@@ -114,17 +115,28 @@ def run_bounded(
     finished = (threading.Event(), threading.Event())
     input_finished = threading.Event()
     input_written = threading.Event()
+    input_write_error: OSError | None = None
     if input_data is None:
         input_written.set()
         input_finished.set()
 
     def send_input() -> None:
+        nonlocal input_write_error
         assert proc.stdin is not None and input_data is not None
         try:
             with proc.stdin as sink:
                 pending = memoryview(input_data)
                 while pending and not stopped.is_set():
-                    written = sink.write(pending)
+                    try:
+                        written = sink.write(pending)
+                    except OSError as exc:
+                        # Windows may report EINVAL on a pipe write when the child
+                        # exits before consuming the request. Keep the write
+                        # incomplete and retain the child's actual exit status.
+                        if sys.platform != "win32" or exc.errno != errno.EINVAL:
+                            raise
+                        input_write_error = exc
+                        break
                     if not written:
                         raise BrokenPipeError("API transport closed stdin")
                     pending = pending[written:]
@@ -199,7 +211,9 @@ def run_bounded(
         assert stdout is not None and stderr is not None
         returncode = proc.wait(timeout=1)
         if returncode == 0 and not input_written.is_set():
-            raise BrokenPipeError("API transport exited before the full request was written")
+            raise BrokenPipeError(
+                "API transport exited before the full request was written"
+            ) from input_write_error
         return subprocess.CompletedProcess(list(command), returncode, stdout, stderr)
     finally:
         stopped.set()
