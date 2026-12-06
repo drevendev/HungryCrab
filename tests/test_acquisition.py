@@ -409,7 +409,7 @@ def test_expected_prey_staging_publication_is_identity_guarded(
         (root / "http" / http.name).write_bytes(b"replacement HTTP evidence")
         return {"catch": receipt.copy()}, None
 
-    class ComparisonReached(Exception):
+    class ComparisonReachedError(Exception):
         """Stop after admission without running the comparison pipeline."""
 
     comparison_calls = 0
@@ -426,7 +426,7 @@ def test_expected_prey_staging_publication_is_identity_guarded(
         assert http.read_bytes() == b"replacement HTTP evidence"
         assert not list(quota.volume.glob(".acquisition-cohort-*"))
         assert not list(quota.volume.glob(".acquisition-backup-*"))
-        raise ComparisonReached
+        raise ComparisonReachedError
 
     monkeypatch.setattr(feeder_module, "_acquire_data", acquire_data)
     monkeypatch.setattr(feeder_module, "compare_for_maw", compare_sentinel)
@@ -438,7 +438,7 @@ def test_expected_prey_staging_publication_is_identity_guarded(
     client = GitHubClient(prefer_gh=False)
     opts = EatOptions(cache_root=quota.cache, out=out, wiki=False, expected_prey_sha=expected)
     if case == "matching":
-        with pytest.raises(ComparisonReached), quota.scope():
+        with pytest.raises(ComparisonReachedError), quota.scope():
             eat(Target(slug=slug), pyproject_cli, opts, github=client)
         assert comparison_calls == 1
     else:
