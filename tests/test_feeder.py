@@ -10,10 +10,11 @@ from helpers import copy_repo
 
 from hungry_crab import digest as digest_module
 from hungry_crab import feeder as feeder_module
-from hungry_crab.cache import Slug, Target, maw_paths
+from hungry_crab.cache import Slug, Target, maw_paths, prey_paths
 from hungry_crab.cli import main
 from hungry_crab.errors import CrabError, UsageError
 from hungry_crab.feeder import EatOptions, eat
+from hungry_crab.fetch.git import GitRunner
 from hungry_crab.fetch.github import GitHubClient
 from hungry_crab.fetch.provider_budget import ProviderAttemptBudget, ProviderBudgetError
 from hungry_crab.ledger import Ledger
@@ -325,3 +326,64 @@ def test_bounded_feeder_refuses_expired_budget_before_acquisition(
         )
     assert budget.attempts == 0
     assert not out.exists()
+
+
+@pytest.mark.parametrize(
+    "case", ["receipt", "checkout", "dirty", "matching", "assume-unchanged", "skip-worktree"]
+)
+def test_expected_prey_sha_checked_before_comparison(
+    npm_app: Path,
+    pyproject_cli: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    case: str,
+) -> None:
+    slug = Slug("example", "prey")
+    root = tmp_path / "cache"
+    repo = copy_repo(npm_app, prey_paths(slug, root).repo, with_git=True)
+    observed = GitRunner(repo).head_sha()
+    other = "a" * 40 if observed != "a" * 40 else "b" * 40
+    expected = other if case == "checkout" else observed
+    receipt = other if case == "receipt" else expected
+    if case == "dirty":
+        (repo / "untracked.txt").write_text("different bytes", encoding="utf-8")
+    elif case in {"assume-unchanged", "skip-worktree"}:
+        git = GitRunner(repo)
+        tracked = "package.json"
+        git.run("update-index", f"--{case}", "--", tracked)
+        (repo / tracked).write_text("different bytes", encoding="utf-8")
+        assert git.run("diff", "HEAD") == ""
+    monkeypatch.setattr(feeder_module, "acquisition_scope", lambda *_args: nullcontext())
+    monkeypatch.setattr(
+        feeder_module, "_acquire", lambda *_args: ({"catch": {"sha": receipt}}, None)
+    )
+    entered = []
+
+    def compare(*_args: object, **_kwargs: object) -> None:
+        entered.append(True)
+        raise CrabError("comparison reached")
+
+    monkeypatch.setattr(feeder_module, "compare_for_maw", compare)
+    out = tmp_path / "bundle"
+    messages = {
+        "receipt": "catch does not match expected prey SHA",
+        "checkout": "checkout does not match expected prey SHA",
+        "dirty": "checkout is not verifiably clean",
+        "assume-unchanged": "checkout has unverifiable index entries",
+        "skip-worktree": "checkout has unverifiable index entries",
+        "matching": "comparison reached",
+    }
+    with pytest.raises(CrabError, match=messages[case]):
+        eat(
+            Target(slug=slug),
+            pyproject_cli,
+            EatOptions(out=out, cache_root=root, wiki=False, expected_prey_sha=expected),
+            github=GitHubClient(prefer_gh=False),
+        )
+    assert entered == ([True] if case == "matching" else [])
+    assert not out.exists()
+
+
+def test_expected_prey_sha_rejects_local_target(npm_app: Path) -> None:
+    with pytest.raises(UsageError, match="requires a remote GitHub prey"):
+        eat(Target(path=npm_app), npm_app, EatOptions(expected_prey_sha="a" * 40))
