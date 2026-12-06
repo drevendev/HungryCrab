@@ -461,13 +461,17 @@ def test_raw_git_stdout_preserves_bytes_and_checks_capture_limit(
     repo.mkdir()
     subprocess.run(["git", "init"], cwd=repo, check=True, capture_output=True)
     payload = b"\x00\xff\xfe\r\n"
-    blob = subprocess.run(
-        ["git", "hash-object", "-w", "--stdin"],
-        cwd=repo,
-        input=payload,
-        check=True,
-        capture_output=True,
-    ).stdout.decode("ascii").strip()
+    blob = (
+        subprocess.run(
+            ["git", "hash-object", "-w", "--stdin"],
+            cwd=repo,
+            input=payload,
+            check=True,
+            capture_output=True,
+        )
+        .stdout.decode("ascii")
+        .strip()
+    )
     runner = GitRunner(repo, lazy_fetch=False)
 
     def verify() -> None:
