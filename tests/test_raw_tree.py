@@ -41,6 +41,15 @@ def test_invalid_component(name: bytes) -> None:
         parse_raw_tree(entry(name), max_entries=1)
 
 
+def test_maximum_component_length_preserves_next_record() -> None:
+    name = b"a" * 240
+    raw = entry(name) + entry(b"b")
+    assert parse_raw_tree(raw, max_entries=2) == (
+        RawTreeEntry(name.decode("ascii"), OID.hex(), "100644", "blob"),
+        RawTreeEntry("b", OID.hex(), "100644", "blob"),
+    )
+
+
 @pytest.mark.parametrize(
     "raw",
     [
