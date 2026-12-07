@@ -14,8 +14,7 @@ from ..errors import CrabError
 _OID = re.compile(rb"[0-9a-f]{40}")
 _COMPONENT = re.compile(r"[A-Za-z0-9._ -]{1,255}")
 _RESERVED = frozenset(
-    {"CON", "PRN", "AUX", "NUL"}
-    | {f"{prefix}{n}" for prefix in ("COM", "LPT") for n in range(10)}
+    {"CON", "PRN", "AUX", "NUL"} | {f"{prefix}{n}" for prefix in ("COM", "LPT") for n in range(10)}
 )
 
 
