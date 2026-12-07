@@ -48,9 +48,7 @@ def test_object_type_is_part_of_identity() -> None:
             b"", expected_oid=EMPTY_BLOB, expected_kind="tree", actual_kind="tree"
         )
     with pytest.raises(CrabError, match="unsupported type"):
-        verify_object_identity(
-            b"", expected_oid=EMPTY_BLOB, expected_kind="tag", actual_kind="tag"
-        )
+        verify_object_identity(b"", expected_oid=EMPTY_BLOB, expected_kind="tag", actual_kind="tag")
 
 
 @pytest.mark.parametrize("oid", ["0" * 40, "a" * 64, EMPTY_BLOB.upper(), EMPTY_BLOB + "\n"])
