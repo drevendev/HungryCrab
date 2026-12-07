@@ -33,10 +33,15 @@ def _portable_parts(raw: bytes) -> list[str]:
         path = raw.decode("ascii")
     except UnicodeDecodeError as exc:
         raise CrabError("strict Git tree contains an unsupported path") from exc
+    # Bound prefix expansion as well as record count; the destination root
+    # still requires its own platform-specific length check before writes.
+    if len(path) > 240:
+        raise CrabError("strict Git tree path exceeds its length limit")
     parts = path.split("/")
     for part in parts:
         if (
             not _COMPONENT.fullmatch(part)
+            or part.startswith(" ")
             or part.endswith((".", " "))
             or part.lower() == ".git"
             or part.split(".", 1)[0].rstrip(" ").upper() in _RESERVED
