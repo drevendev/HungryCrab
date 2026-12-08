@@ -92,3 +92,62 @@ def parse_strict_tree(raw: bytes, *, max_entries: int) -> tuple[StrictTreeEntry,
         files.add(key)
         entries.append(StrictTreeEntry(path, oid.decode("ascii"), mode.decode("ascii")))
     return tuple(entries)
+
+
+@dataclass(frozen=True)
+class RawTreeEntry:
+    """One immediate entry in an admitted raw Git tree, not a flattened path."""
+
+    name: str
+    oid: str
+    mode: str
+    kind: str
+
+
+def parse_raw_tree(raw: bytes, *, max_entries: int) -> tuple[RawTreeEntry, ...]:
+    """Admit one bounded SHA-1 tree payload without Git's mode normalization.
+
+    Callers must verify the tree object's identity and enforce cumulative
+    traversal, path-length, depth, and byte budgets across all subtrees.
+    Empty subtrees remain visible as tree entries in the parent.
+    """
+    if type(max_entries) is not int or max_entries <= 0:
+        raise ValueError("strict Git tree entry limit must be a positive integer")
+    entries: list[RawTreeEntry] = []
+    names: set[str] = set()
+    previous: bytes | None = None
+    at = 0
+    while at < len(raw):
+        if len(entries) >= max_entries:
+            raise CrabError("strict Git tree exceeds its entry limit")
+        # A canonical mode contains at most six bytes; a name at most 240.
+        space = raw.find(b" ", at, at + 7)
+        if space == -1:
+            raise CrabError("strict raw Git tree has a malformed mode")
+        mode = raw[at:space]
+        if mode not in (b"40000", b"100644", b"100755"):
+            raise CrabError("strict raw Git tree contains an unsupported mode")
+        end = raw.find(b"\0", space + 1, space + 242)
+        if end == -1 or end + 21 > len(raw):
+            raise CrabError("strict raw Git tree has a truncated entry")
+        name_bytes = raw[space + 1 : end]
+        parts = _portable_parts(name_bytes)
+        if len(parts) != 1:
+            raise CrabError("strict raw Git tree contains a non-component name")
+        name = parts[0]
+        oid = raw[end + 1 : end + 21].hex()
+        if oid == "0" * 40:
+            raise CrabError("strict raw Git tree has an unsupported identity")
+        key = name.lower()
+        if key in names:
+            raise CrabError("strict raw Git tree contains colliding names")
+        names.add(key)
+        kind = "tree" if mode == b"40000" else "blob"
+        # Git compares directory names as though they ended with a slash.
+        order = name_bytes + (b"/" if kind == "tree" else b"")
+        if previous is not None and order <= previous:
+            raise CrabError("strict raw Git tree has noncanonical entry order")
+        previous = order
+        entries.append(RawTreeEntry(name, oid, mode.decode("ascii"), kind))
+        at = end + 21
+    return tuple(entries)
