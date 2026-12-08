@@ -4,10 +4,13 @@ from __future__ import annotations
 
 import hashlib
 from pathlib import Path
+from types import SimpleNamespace
+from typing import BinaryIO
 
 import pytest
 
 from hungry_crab.errors import CrabError
+from hungry_crab.fetch import strict_materialization
 from hungry_crab.fetch.strict_materialization import stage_snapshot
 
 
@@ -135,4 +138,82 @@ def test_cleanup_after_consumer_failure(tmp_path: Path) -> None:
         ),
     ):
         raise RuntimeError("consumer refused")
+    assert not list(tmp_path.iterdir())
+
+
+def test_deadline_after_blob_read_cleans_partial_snapshot(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root, objects, blob = _fixture()
+    now = 100.0
+    reads = 0
+
+    def clock() -> float:
+        return now
+
+    monkeypatch.setattr(strict_materialization, "time", SimpleNamespace(monotonic=clock))
+
+    def reader(oid: str, limit: int, timeout: float) -> tuple[str, bytes]:
+        nonlocal now, reads
+        if oid == blob:
+            reads += 1
+            if reads == 2:
+                now += timeout
+        return objects[oid]
+
+    with (
+        pytest.raises(CrabError, match="strict snapshot exceeds its deadline"),
+        stage_snapshot(
+            root,
+            reader,
+            parent=tmp_path,
+            max_entries=6,
+            max_depth=2,
+            max_tree_reads=4,
+            max_tree_bytes=1024,
+            max_file_bytes=6,
+            timeout_seconds=10,
+        ),
+    ):
+        pytest.fail("expired snapshot was exposed")
+    assert reads == 2
+    assert not list(tmp_path.iterdir())
+
+
+def test_filesystem_failure_cleans_partial_snapshot(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root, objects, _ = _fixture()
+    original_open = Path.open
+    writes = 0
+
+    def reader(oid: str, limit: int, timeout: float) -> tuple[str, bytes]:
+        return objects[oid]
+
+    def open_or_fail(path: Path, mode: str) -> BinaryIO:
+        nonlocal writes
+        assert mode == "xb"
+        if path.parent.name == "b":
+            assert writes >= 1
+            raise OSError("synthetic filesystem refusal")
+        writes += 1
+        return original_open(path, "xb")
+
+    monkeypatch.setattr(Path, "open", open_or_fail)
+    with (
+        pytest.raises(OSError, match="synthetic filesystem refusal"),
+        stage_snapshot(
+            root,
+            reader,
+            parent=tmp_path,
+            max_entries=6,
+            max_depth=2,
+            max_tree_reads=4,
+            max_tree_bytes=1024,
+            max_file_bytes=6,
+            timeout_seconds=10,
+        ),
+    ):
+        pytest.fail("incomplete snapshot was exposed")
+    assert writes >= 1
     assert not list(tmp_path.iterdir())
