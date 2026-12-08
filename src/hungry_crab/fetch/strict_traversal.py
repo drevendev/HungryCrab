@@ -8,6 +8,7 @@ This is tree inventory admission, not complete snapshot admission.
 from __future__ import annotations
 
 import math
+import re
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -39,6 +40,8 @@ def expand_tree(
     timeout_seconds: float,
 ) -> TreeInventory:
     """Charge each expanded occurrence, including shared and empty trees."""
+    if not re.fullmatch(r"[0-9a-f]{40}", root_oid) or root_oid == "0" * 40:
+        raise CrabError("strict traversal has an unsupported root identity")
     for limit in (max_entries, max_depth, max_tree_reads, max_tree_bytes):
         if type(limit) is not int or limit <= 0:
             raise ValueError("strict traversal limits must be positive integers")
