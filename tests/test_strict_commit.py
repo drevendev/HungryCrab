@@ -8,8 +8,7 @@ from hungry_crab.fetch.strict_commit import parse_commit_root
 ROOT = b"4b825dc642cb6eb9a060e54bf8d69288fbee4904"
 TREE = b"tree " + ROOT + b"\n"
 IDENTITIES = (
-    b"author Test <test@example.invalid> 0 +0000\n"
-    b"committer Test <test@example.invalid> 0 +0000\n"
+    b"author Test <test@example.invalid> 0 +0000\ncommitter Test <test@example.invalid> 0 +0000\n"
 )
 
 
