@@ -95,8 +95,9 @@ def test_failed_staging_not_exposed_and_cleaned(tmp_path: Path, failure: str) ->
                     raise CrabError("reader refused")
         return objects[oid]
 
-    with pytest.raises(CrabError, match="byte limit|identity mismatch|type mismatch|refused"):
-        with stage_snapshot(
+    with (
+        pytest.raises(CrabError, match=r"byte limit|identity mismatch|type mismatch|refused"),
+        stage_snapshot(
             root,
             reader,
             parent=tmp_path,
@@ -106,8 +107,9 @@ def test_failed_staging_not_exposed_and_cleaned(tmp_path: Path, failure: str) ->
             max_tree_bytes=1024,
             max_file_bytes=5 if failure == "budget" else 6,
             timeout_seconds=10,
-        ):
-            pytest.fail("partial snapshot was exposed")
+        ),
+    ):
+        pytest.fail("partial snapshot was exposed")
     assert reads == 2
     assert not list(tmp_path.iterdir())
 
@@ -118,8 +120,9 @@ def test_cleanup_after_consumer_failure(tmp_path: Path) -> None:
     def reader(oid: str, limit: int, timeout: float) -> tuple[str, bytes]:
         return objects[oid]
 
-    with pytest.raises(RuntimeError, match="consumer refused"):
-        with stage_snapshot(
+    with (
+        pytest.raises(RuntimeError, match="consumer refused"),
+        stage_snapshot(
             root,
             reader,
             parent=tmp_path,
@@ -129,6 +132,7 @@ def test_cleanup_after_consumer_failure(tmp_path: Path) -> None:
             max_tree_bytes=1024,
             max_file_bytes=6,
             timeout_seconds=10,
-        ):
-            raise RuntimeError("consumer refused")
+        ),
+    ):
+        raise RuntimeError("consumer refused")
     assert not list(tmp_path.iterdir())
