@@ -119,3 +119,27 @@ def test_full_path_length_checked_across_trees() -> None:
     root = _oid(payload)
     with pytest.raises(CrabError, match="path or depth limit"):
         _expand(root, {root: payload, child: leaf})
+
+
+@pytest.mark.parametrize("root", ["--help", "0" * 40, "A" * 40])
+def test_bad_root_refused_before_reader(root: str) -> None:
+    with pytest.raises(CrabError, match="root identity"):
+        _expand(root, {})
+
+
+def test_wrong_tree_type_refused() -> None:
+    root = _oid(b"")
+
+    def reader(oid: str, limit: int, timeout: float) -> tuple[str, bytes]:
+        return "blob", b""
+
+    with pytest.raises(CrabError, match="type mismatch"):
+        expand_tree(
+            root,
+            reader,
+            max_entries=1,
+            max_depth=1,
+            max_tree_reads=1,
+            max_tree_bytes=1,
+            timeout_seconds=10,
+        )
