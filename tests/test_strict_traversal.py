@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+from types import SimpleNamespace
 
 import pytest
 
@@ -143,3 +144,88 @@ def test_wrong_tree_type_refused() -> None:
             max_tree_bytes=1,
             timeout_seconds=10,
         )
+
+
+@pytest.mark.parametrize(
+    "clock_values",
+    [(0.0, 0.0, 10.0), (0.0, 0.0, 0.0, 10.0)],
+    ids=["after-read", "during-expansion"],
+)
+def test_deadline_refused_at_boundary(
+    monkeypatch: pytest.MonkeyPatch, clock_values: tuple[float, ...]
+) -> None:
+    root, objects = _shared()
+    ticks = iter(clock_values)
+    monkeypatch.setattr(
+        "hungry_crab.fetch.strict_traversal.time",
+        SimpleNamespace(monotonic=lambda: next(ticks, 10.0)),
+    )
+    calls: list[str] = []
+
+    def reader(oid: str, limit: int, timeout: float) -> tuple[str, bytes]:
+        calls.append(oid)
+        return "tree", objects[oid]
+
+    with pytest.raises(CrabError, match="deadline"):
+        expand_tree(
+            root,
+            reader,
+            max_entries=4,
+            max_depth=2,
+            max_tree_reads=3,
+            max_tree_bytes=1024,
+            timeout_seconds=10,
+        )
+    assert calls == [root]
+
+
+def test_reader_receives_decreasing_timeout(monkeypatch: pytest.MonkeyPatch) -> None:
+    root, objects = _shared()
+    now = 0.0
+    monkeypatch.setattr(
+        "hungry_crab.fetch.strict_traversal.time",
+        SimpleNamespace(monotonic=lambda: now),
+    )
+    timeouts: list[float] = []
+
+    def reader(oid: str, limit: int, timeout: float) -> tuple[str, bytes]:
+        nonlocal now
+        timeouts.append(timeout)
+        now += 1.0
+        return "tree", objects[oid]
+
+    expand_tree(
+        root,
+        reader,
+        max_entries=4,
+        max_depth=2,
+        max_tree_reads=3,
+        max_tree_bytes=1024,
+        timeout_seconds=10,
+    )
+    assert timeouts == [10.0, 9.0, 8.0]
+
+
+def test_reader_receives_remaining_byte_budget() -> None:
+    root, objects = _shared()
+    child = next(oid for oid in objects if oid != root)
+    root_size = len(objects[root])
+    child_size = len(objects[child])
+    total = root_size + 2 * child_size
+    captures: list[tuple[str, int]] = []
+
+    def reader(oid: str, limit: int, timeout: float) -> tuple[str, bytes]:
+        captures.append((oid, limit))
+        return "tree", objects[oid]
+
+    inventory = expand_tree(
+        root,
+        reader,
+        max_entries=4,
+        max_depth=2,
+        max_tree_reads=3,
+        max_tree_bytes=total,
+        timeout_seconds=10,
+    )
+    assert captures == [(root, total), (child, 2 * child_size), (child, child_size)]
+    assert inventory.tree_bytes == total
