@@ -1,0 +1,149 @@
+"""Synthetic Git objects exercising the committed snapshot admission boundary."""
+
+from __future__ import annotations
+
+import hashlib
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+from hungry_crab.errors import CrabError
+from hungry_crab.fetch import strict_committed_snapshot
+from hungry_crab.fetch.strict_committed_snapshot import stage_committed_snapshot
+
+
+def _oid(kind: str, payload: bytes) -> str:
+    return hashlib.sha1(
+        f"{kind} {len(payload)}\0".encode("ascii") + payload, usedforsecurity=False
+    ).hexdigest()
+
+
+def _objects() -> tuple[str, str, dict[str, tuple[str, bytes]]]:
+    blob = _oid("blob", b"pinned")
+    tree = b"100644 file\0" + bytes.fromhex(blob)
+    root = _oid("tree", tree)
+    commit = f"tree {root}\n\nmessage\n".encode("ascii")
+    pinned = _oid("commit", commit)
+    return (
+        pinned,
+        root,
+        {
+            pinned: ("commit", commit),
+            root: ("tree", tree),
+            blob: ("blob", b"pinned"),
+        },
+    )
+
+
+def test_commit_binds_root_and_bytes(tmp_path: Path) -> None:
+    pinned, root, objects = _objects()
+    calls: list[str] = []
+
+    def reader(oid: str, limit: int, timeout: float) -> tuple[str, bytes]:
+        calls.append(oid)
+        assert limit > 0 and timeout > 0
+        return objects[oid]
+
+    with stage_committed_snapshot(
+        pinned,
+        reader,
+        parent=tmp_path,
+        max_commit_bytes=len(objects[pinned][1]),
+        max_entries=1,
+        max_depth=1,
+        max_tree_reads=1,
+        max_tree_bytes=1024,
+        max_file_bytes=6,
+        timeout_seconds=10,
+    ) as admitted:
+        assert admitted.commit_oid == pinned
+        assert admitted.root_oid == root
+        assert admitted.snapshot.file_bytes == 6
+        assert (admitted.snapshot.root / "file").read_bytes() == b"pinned"
+        assert not (admitted.snapshot.root / ".git").exists()
+        assert calls[:2] == [pinned, root]
+    assert not list(tmp_path.iterdir())
+
+
+@pytest.mark.parametrize("failure", ["type", "hash", "limit", "duplicate_tree"])
+def test_bad_commit_never_reads_tree(tmp_path: Path, failure: str) -> None:
+    pinned, root, objects = _objects()
+    kind, payload = objects[pinned]
+    limit = len(payload)
+    if failure == "type":
+        kind = "blob"
+    elif failure == "hash":
+        payload += b"changed"
+        limit = len(payload)
+    elif failure == "limit":
+        limit -= 1
+    else:
+        payload = f"tree {root}\ntree {root}\n\nmessage\n".encode("ascii")
+        pinned = _oid("commit", payload)
+        limit = len(payload)
+
+    calls: list[str] = []
+
+    def reader(oid: str, limit: int, timeout: float) -> tuple[str, bytes]:
+        calls.append(oid)
+        return kind, payload
+
+    with (
+        pytest.raises(CrabError, match=r"type mismatch|identity mismatch|byte limit|multiple tree"),
+        stage_committed_snapshot(
+            pinned,
+            reader,
+            parent=tmp_path,
+            max_commit_bytes=limit,
+            max_entries=1,
+            max_depth=1,
+            max_tree_reads=1,
+            max_tree_bytes=1024,
+            max_file_bytes=6,
+            timeout_seconds=10,
+        ),
+    ):
+        pytest.fail("invalid commit was admitted")
+    assert calls == [pinned]
+    assert not list(tmp_path.iterdir())
+
+
+def test_commit_time_is_charged_to_tree(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    pinned, root, objects = _objects()
+    now = 100.0
+    calls: list[str] = []
+
+    def clock() -> float:
+        return now
+
+    monkeypatch.setattr(strict_committed_snapshot, "time", SimpleNamespace(monotonic=clock))
+
+    def reader(oid: str, limit: int, timeout: float) -> tuple[str, bytes]:
+        nonlocal now
+        calls.append(oid)
+        if oid == pinned:
+            now += 8
+        elif oid == root:
+            assert 0 < timeout <= 2
+            now += 2
+        return objects[oid]
+
+    with (
+        pytest.raises(CrabError, match="strict committed snapshot exceeds its deadline"),
+        stage_committed_snapshot(
+            pinned,
+            reader,
+            parent=tmp_path,
+            max_commit_bytes=1024,
+            max_entries=1,
+            max_depth=1,
+            max_tree_reads=1,
+            max_tree_bytes=1024,
+            max_file_bytes=6,
+            timeout_seconds=10,
+        ),
+    ):
+        pytest.fail("expired commit/tree was admitted")
+    assert calls == [pinned, root]
+    assert not list(tmp_path.iterdir())
