@@ -886,11 +886,13 @@ class InventoryMiner:
     md_file = "inventory.md"
 
     def run(self, ctx: MineContext) -> MinerResult:
+        ctx.validate_committed_inventory()
         files, stats = walk_tree(
             ctx.root,
             max_files=MAX_FILES["deep" if ctx.deep else "normal"],
             visible_files=ctx.visible_files,
         )
+        ctx.validate_committed_inventory()
         mark_build_outputs(files)
         mark_sample_corpora(files)
         mark_example_trees(files)
