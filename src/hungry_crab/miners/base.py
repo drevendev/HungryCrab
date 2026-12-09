@@ -17,6 +17,7 @@ from typing import Any, Protocol
 
 from ..errors import CrabError
 from ..fetch.git import GitRunner
+from ..fetch.strict_committed_snapshot import CommittedSnapshot
 from ..fs import is_ignored, is_link_stat, is_personal_agent_file, read_text
 from ..mdutil import MdDoc
 
@@ -105,6 +106,41 @@ class MineContext:
     wiki_info: dict[str, Any] = field(default_factory=dict)
     # File visibility also applies to an unborn worktree, which has no history runner.
     tree_git: GitRunner | None = None
+    committed_snapshot: CommittedSnapshot | None = None
+
+    def __post_init__(self) -> None:
+        snapshot = self.committed_snapshot
+        if snapshot is not None and (
+            self.root != snapshot.snapshot.root
+            or self.sha != snapshot.commit_oid
+            or self.git is not None
+            or self.tree_git is not None
+            or self.worktree != "committed-snapshot"
+        ):
+            raise CrabError("committed miner context must use the admitted root and identity")
+
+    @classmethod
+    def from_committed_snapshot(
+        cls,
+        snapshot: CommittedSnapshot,
+        *,
+        label: str,
+        url: str | None = None,
+    ) -> MineContext:
+        """Use a live admitted snapshot, without claiming history or API coverage.
+
+        The caller must keep the private staging scope alive until all consumers
+        finish. This is a context primitive, not a digest or cache entry point.
+        """
+        return cls(
+            root=snapshot.snapshot.root,
+            sha=snapshot.commit_oid,
+            ref="pinned-commit",
+            label=label,
+            url=url,
+            worktree="committed-snapshot",
+            committed_snapshot=snapshot,
+        )
 
     @property
     def deep(self) -> bool:
@@ -164,7 +200,13 @@ class MineContext:
 
     @cached_property
     def visible_files(self) -> frozenset[str] | None:
-        """Tracked and non-ignored untracked paths; never fall back on a Git read failure."""
+        """Use admitted paths or Git visibility; never fall back on a Git read failure."""
+        if self.committed_snapshot is not None:
+            return frozenset(
+                entry.path
+                for entry in self.committed_snapshot.snapshot.inventory.files
+                if not is_personal_agent_file(entry.path)
+            )
         runner = self.tree_git or self.git
         if runner is None:
             return None
