@@ -12,6 +12,7 @@ import pytest
 from hungry_crab.errors import CrabError
 from hungry_crab.fetch.strict_committed_snapshot import CommittedSnapshot, stage_committed_snapshot
 from hungry_crab.miners import MineContext
+from hungry_crab.miners.inventory import InventoryMiner
 
 
 @contextmanager
@@ -98,3 +99,28 @@ def test_context_refuses_mismatched_root_and_commit(tmp_path: Path) -> None:
                 worktree="committed-snapshot",
                 committed_snapshot=snapshot,
             )
+
+
+def test_inventory_refuses_missing_admitted_file(tmp_path: Path) -> None:
+    with _admitted(tmp_path, {"file.txt": b"committed"}) as snapshot:
+        ctx = MineContext.from_committed_snapshot(snapshot, label="missing")
+        (ctx.root / "file.txt").unlink()
+        with pytest.raises(CrabError, match="missing or inaccessible"):
+            InventoryMiner().run(ctx)
+
+
+def test_inventory_refuses_directory_at_admitted_file(tmp_path: Path) -> None:
+    with _admitted(tmp_path, {"file.txt": b"committed"}) as snapshot:
+        ctx = MineContext.from_committed_snapshot(snapshot, label="directory")
+        (ctx.root / "file.txt").unlink()
+        (ctx.root / "file.txt").mkdir()
+        with pytest.raises(CrabError, match="no longer regular"):
+            InventoryMiner().run(ctx)
+
+
+def test_inventory_rechecks_mutated_context_identity(tmp_path: Path) -> None:
+    with _admitted(tmp_path, {"file.txt": b"committed"}) as snapshot:
+        ctx = MineContext.from_committed_snapshot(snapshot, label="mutated")
+        ctx.sha = "1" * 40
+        with pytest.raises(CrabError, match="admitted root and identity"):
+            InventoryMiner().run(ctx)
