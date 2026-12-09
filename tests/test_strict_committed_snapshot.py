@@ -25,11 +25,15 @@ def _objects() -> tuple[str, str, dict[str, tuple[str, bytes]]]:
     root = _oid("tree", tree)
     commit = f"tree {root}\n\nmessage\n".encode("ascii")
     pinned = _oid("commit", commit)
-    return pinned, root, {
-        pinned: ("commit", commit),
-        root: ("tree", tree),
-        blob: ("blob", b"pinned"),
-    }
+    return (
+        pinned,
+        root,
+        {
+            pinned: ("commit", commit),
+            root: ("tree", tree),
+            blob: ("blob", b"pinned"),
+        },
+    )
 
 
 def test_commit_binds_root_and_bytes(tmp_path: Path) -> None:
