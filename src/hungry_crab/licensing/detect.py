@@ -1211,6 +1211,7 @@ def detect_in_repo(
                 parts
                 and len(parts) == 1
                 and reference != rel
+                and (allowed_files is None or reference in allowed_files)
                 and _own_entry(root / reference, stat.S_ISREG)
             ):
                 referenced, _ = detect_from_text(_read_license_text(root / reference))

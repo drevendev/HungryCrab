@@ -158,6 +158,31 @@ def test_notice_reference_preserves_grant_and_original_region(tmp_path: Path) ->
     assert "Permission is hereby" in MIT.splitlines()[findings.evidence[0].start - 1]
 
 
+def test_notice_reference_must_be_in_allowed_inventory(tmp_path: Path) -> None:
+    (tmp_path / "LICENSE").write_text(MIT, encoding="utf-8")
+    (tmp_path / "COPYRIGHT").write_text(
+        "Copyright (c) Dreven\n\nSee LICENSE for the full license text.\n\n", encoding="utf-8"
+    )
+    hidden = detect_in_repo(
+        tmp_path, [], root_entries=["COPYRIGHT"], allowed_files=frozenset({"COPYRIGHT"})
+    )
+    assert "COPYRIGHT" not in hidden.notice_files
+    assert hidden.spdx == "NOASSERTION"
+    assert hidden.human_review
+    assert hidden.resolution == "unreadable"
+    assert hidden.license_files == ["COPYRIGHT"]
+    assert all(item.path != "LICENSE" for item in hidden.evidence)
+
+    admitted = detect_in_repo(
+        tmp_path,
+        [],
+        root_entries=["COPYRIGHT", "LICENSE"],
+        allowed_files=frozenset({"COPYRIGHT", "LICENSE"}),
+    )
+    assert admitted.spdx == "MIT"
+    assert "COPYRIGHT" in admitted.notice_files
+
+
 def test_nyu_and_exact_formatting_keep_complete_operative_terms() -> None:
     body = MIT[MIT.index("Permission is hereby") :]
     nyu = "MIT License\nCopyright (c) 2013-2015 New York University\n\n" + body
