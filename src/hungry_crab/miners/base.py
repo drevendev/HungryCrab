@@ -9,6 +9,7 @@ can run them in order.
 from __future__ import annotations
 
 import fnmatch
+import stat
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from functools import cached_property
@@ -118,6 +119,41 @@ class MineContext:
             or self.worktree != "committed-snapshot"
         ):
             raise CrabError("committed miner context must use the admitted root and identity")
+
+    def validate_committed_inventory(self) -> None:
+        """Reject missing or nonregular admitted paths at the inventory boundary.
+
+        The private staging scope must still exclude concurrent writers; this
+        is a consistency check, not an atomic filesystem snapshot or byte rehash.
+        """
+        snapshot = self.committed_snapshot
+        if snapshot is None:
+            if self.worktree == "committed-snapshot":
+                raise CrabError("committed miner context lost its admitted snapshot")
+            return
+        self.__post_init__()
+        expected = frozenset(
+            entry.path
+            for entry in snapshot.snapshot.inventory.files
+            if not is_personal_agent_file(entry.path)
+        )
+        if self.visible_files != expected:
+            raise CrabError("committed miner context visibility changed")
+        try:
+            root_stat = self.root.lstat()
+            if is_link_stat(root_stat) or not stat.S_ISDIR(root_stat.st_mode):
+                raise CrabError("committed snapshot root is no longer a directory")
+            for rel in sorted(expected):
+                place = self.root
+                parts = PurePosixPath(rel).parts
+                for index, part in enumerate(parts):
+                    place /= part
+                    info = place.lstat()
+                    required_kind = stat.S_ISREG if index == len(parts) - 1 else stat.S_ISDIR
+                    if is_link_stat(info) or not required_kind(info.st_mode):
+                        raise CrabError("committed snapshot admitted path is no longer regular")
+        except OSError as exc:
+            raise CrabError("committed snapshot admitted path is missing or inaccessible") from exc
 
     @classmethod
     def from_committed_snapshot(
