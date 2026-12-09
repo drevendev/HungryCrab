@@ -12,7 +12,7 @@ import pytest
 from hungry_crab.errors import CrabError
 from hungry_crab.fetch.strict_committed_snapshot import CommittedSnapshot, stage_committed_snapshot
 from hungry_crab.miners import MineContext
-from hungry_crab.miners.inventory import InventoryMiner
+from hungry_crab.miners.inventory import MAX_FILES, InventoryMiner
 
 
 @contextmanager
@@ -26,11 +26,24 @@ def _admitted(parent: Path, files: dict[str, bytes]) -> Iterator[CommittedSnapsh
         objects[oid] = (kind, payload)
         return oid
 
-    tree = b"".join(
-        b"100644 " + name.encode("ascii") + b"\0" + bytes.fromhex(add("blob", payload))
-        for name, payload in sorted(files.items())
-    )
-    root = add("tree", tree)
+    def tree_oid(paths: dict[str, bytes]) -> str:
+        children: dict[str, dict[str, bytes]] = {}
+        entries: list[tuple[str, bytes]] = []
+        for path, payload in paths.items():
+            name, sep, rest = path.partition("/")
+            if sep:
+                children.setdefault(name, {})[rest] = payload
+            else:
+                entry = b"100644 " + name.encode("ascii") + b"\0"
+                entry += bytes.fromhex(add("blob", payload))
+                entries.append((name, entry))
+        for name, child in children.items():
+            entry = b"40000 " + name.encode("ascii") + b"\0"
+            entry += bytes.fromhex(tree_oid(child))
+            entries.append((name + "/", entry))
+        return add("tree", b"".join(entry for _, entry in sorted(entries)))
+
+    root = tree_oid(files)
     commit = add("commit", f"tree {root}\n\nmessage\n".encode("ascii"))
 
     def read(oid: str, limit: int, timeout: float) -> tuple[str, bytes]:
@@ -42,7 +55,7 @@ def _admitted(parent: Path, files: dict[str, bytes]) -> Iterator[CommittedSnapsh
         read,
         parent=parent,
         max_commit_bytes=1024,
-        max_entries=10,
+        max_entries=30,
         max_depth=3,
         max_tree_reads=10,
         max_tree_bytes=1024,
@@ -124,3 +137,56 @@ def test_inventory_rechecks_mutated_context_identity(tmp_path: Path) -> None:
         ctx.sha = "1" * 40
         with pytest.raises(CrabError, match="admitted root and identity"):
             InventoryMiner().run(ctx)
+
+
+def test_admission_coverage_partitions_nested_snapshot(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("hungry_crab.miners.inventory.MAX_VENDORED_PER_DIR", 1)
+    files = {
+        "src/main.py": b"print(1)\n",
+        ".hg/store": b"metadata",
+        "CLAUDE.local.md": b"private",
+        "ignored.txt": b"ignored",
+        "vendor/a.txt": b"dependency",
+        "vendor/nested/b.txt": b"pruned",
+    }
+    with _admitted(tmp_path, files) as snapshot:
+        ctx = MineContext.from_committed_snapshot(snapshot, label="partition")
+        ctx.ignore = ["ignored.txt"]
+        (ctx.root / "unadmitted.txt").write_text("extra", encoding="utf-8")
+        data = InventoryMiner().run(ctx).data
+        assert data["admission_coverage"] == {
+            "admitted": 6,
+            "analyzed": 1,
+            "excluded": {
+                "ignored": 1,
+                "personal": 1,
+                "vcs": 1,
+                "vendored": 1,
+                "vendored-cap": 1,
+            },
+            "unexplained": 0,
+            "complete": True,
+        }
+        assert "unadmitted.txt" not in data["evidence_files"]
+
+
+def test_admission_coverage_distinguishes_global_truncation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setitem(MAX_FILES, "normal", 1)
+    with _admitted(tmp_path, {"a.py": b"x = 1\n", "b.py": b"x = 2\n"}) as snapshot:
+        ctx = MineContext.from_committed_snapshot(snapshot, label="truncated")
+        data = InventoryMiner().run(ctx).data
+        assert data["admission_coverage"]["unexplained"] == 1
+        assert data["admission_coverage"]["complete"] is False
+        assert data["coverage"]["healthy"] is False
+
+
+def test_ordinary_inventory_has_no_admission_coverage(tmp_path: Path) -> None:
+    (tmp_path / "main.py").write_text("x = 1\n", encoding="utf-8")
+    ctx = MineContext(root=tmp_path, sha="test", ref="test", label="ordinary")
+    data = InventoryMiner().run(ctx).data
+    assert "admission_coverage" not in data
+    assert data["coverage"]["healthy"] is True
