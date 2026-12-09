@@ -9,6 +9,7 @@ from pathlib import Path
 
 import pytest
 
+from hungry_crab.digest import DigestOptions, build_manifest, reuse_diagnostics, run_miners
 from hungry_crab.errors import CrabError
 from hungry_crab.fetch.strict_committed_snapshot import CommittedSnapshot, stage_committed_snapshot
 from hungry_crab.miners import MineContext
@@ -190,3 +191,48 @@ def test_ordinary_inventory_has_no_admission_coverage(tmp_path: Path) -> None:
     data = InventoryMiner().run(ctx).data
     assert "admission_coverage" not in data
     assert data["coverage"]["healthy"] is True
+
+
+def test_manifest_retains_committed_admission_observation(tmp_path: Path) -> None:
+    with _admitted(tmp_path, {"main.py": b"x = 1\n", "CLAUDE.local.md": b"private"}) as snapshot:
+        ctx = MineContext.from_committed_snapshot(snapshot, label="manifest")
+        out = tmp_path / "digest"
+        out.mkdir()
+        options = DigestOptions(out=out)
+        records = run_miners(ctx, [InventoryMiner()], out)
+        assert records[0]["ok"] is True
+        manifest = build_manifest(ctx, records, out, options, 0)
+        assert manifest["admission_identity"] == {
+            "commit_oid": snapshot.commit_oid,
+            "root_oid": snapshot.root_oid,
+            "admitted": 2,
+        }
+        assert manifest["admission_coverage"] == ctx.data("inventory")["admission_coverage"]
+        assert manifest["admission_coverage"]["analyzed"] == 1
+        assert manifest["admission_coverage"]["excluded"] == {"personal": 1}
+        assert reuse_diagnostics(manifest, ctx, options, out) == [
+            "committed-admission-cache-unqualified"
+        ]
+
+
+def test_manifest_keeps_missing_admission_explicit(tmp_path: Path) -> None:
+    with _admitted(tmp_path, {}) as snapshot:
+        ctx = MineContext.from_committed_snapshot(snapshot, label="missing")
+        out = tmp_path / "digest"
+        out.mkdir()
+        manifest = build_manifest(ctx, [], out, DigestOptions(out=out), 0)
+        assert manifest["admission_identity"]["admitted"] == 0
+        assert manifest["admission_coverage"] is None
+
+
+def test_ordinary_manifest_does_not_claim_committed_admission(tmp_path: Path) -> None:
+    ctx = MineContext(root=tmp_path, sha="test", ref="test", label="ordinary")
+    out = tmp_path / "digest"
+    out.mkdir()
+    options = DigestOptions(out=out)
+    manifest = build_manifest(ctx, [], out, options, 0)
+    assert "admission_identity" not in manifest
+    assert "admission_coverage" not in manifest
+    assert reuse_diagnostics({"admission_coverage": None}, ctx, options, out) == [
+        "committed-admission-cache-unqualified"
+    ]
