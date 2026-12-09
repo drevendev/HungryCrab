@@ -16,6 +16,7 @@ from collections import defaultdict
 from pathlib import Path
 from typing import Any
 
+from ..errors import CrabError
 from ..fs import (
     BINARY_EXTENSIONS,
     count_lines,
@@ -325,7 +326,11 @@ def _is_link_dir(full: str) -> bool:
 
 
 def walk_tree(
-    root: Path, *, max_files: int, visible_files: frozenset[str] | None = None
+    root: Path,
+    *,
+    max_files: int,
+    visible_files: frozenset[str] | None = None,
+    audit_admission: bool = False,
 ) -> tuple[list[FileInfo], dict[str, Any]]:
     """Walk ``root`` without following symlinks or junctions; cap vendored dirs and total files."""
     files: list[FileInfo] = []
@@ -347,6 +352,7 @@ def walk_tree(
     }
     vendored_counts: dict[str, int] = defaultdict(int)
     unreadable: list[str] = []
+    pruned_vendor_dirs: set[str] = set()
     root_str = str(root)
     visible_dirs = (
         None
@@ -387,6 +393,8 @@ def walk_tree(
         vendored = vendored_index is not None
         vendored_key = "/".join(parts[: (vendored_index or 0) + 1]) if vendored else ""
         if vendored and vendored_counts[vendored_key] >= MAX_VENDORED_PER_DIR:
+            if audit_admission:
+                pruned_vendor_dirs.add("/".join(parts))
             dirnames[:] = []
             if vendored_key not in stats["vendored_dirs_capped"]:
                 stats["vendored_dirs_capped"].append(vendored_key)
@@ -431,6 +439,9 @@ def walk_tree(
                 )
             )
     stats["read_errors"] = len(unreadable)
+    if audit_admission:
+        stats["admission_pruned_vendor_dirs"] = pruned_vendor_dirs
+        stats["admission_unreadable"] = set(unreadable)
     return files, stats
 
 
@@ -634,6 +645,58 @@ def coverage_block(files: list[FileInfo], stats: dict[str, Any], ignored: int) -
         "loss": loss,
         "healthy": not loss["truncated"]
         and not any(loss[key] for key in ("stat_errors", "walk_errors", "read_errors")),
+    }
+
+
+def admitted_coverage(
+    admitted: frozenset[str],
+    files: list[FileInfo],
+    ignored_paths: set[str],
+    stats: dict[str, Any],
+    *,
+    walk_healthy: bool,
+) -> dict[str, Any]:
+    """Partition the exact admitted regular-file set, without exporting private paths."""
+    by_path = {info.path: info for info in files}
+    if (
+        len(by_path) != len(files)
+        or not by_path.keys() <= admitted
+        or not ignored_paths <= admitted
+        or by_path.keys() & ignored_paths
+    ):
+        raise CrabError("committed inventory contains unexpected or duplicate paths")
+    excluded: dict[str, int] = defaultdict(int)
+    analyzed = 0
+    unexplained = 0
+    for path in admitted:
+        parents = path.split("/")[:-1]
+        if is_personal_agent_file(path):
+            excluded["personal"] += 1
+        elif any(part in IGNORED_DIRS for part in parents):
+            excluded["vcs"] += 1
+        elif path in stats["admission_unreadable"]:
+            unexplained += 1
+        elif path in ignored_paths:
+            excluded["ignored"] += 1
+        elif path in by_path:
+            reason = exclusion_reason(by_path[path])
+            if reason is None:
+                analyzed += 1
+            else:
+                excluded[reason] += 1
+        elif any(
+            "/".join(parents[:index]) in stats["admission_pruned_vendor_dirs"]
+            for index in range(1, len(parents) + 1)
+        ):
+            excluded["vendored-cap"] += 1
+        else:
+            unexplained += 1
+    return {
+        "admitted": len(admitted),
+        "analyzed": analyzed,
+        "excluded": dict(sorted(excluded.items())),
+        "unexplained": unexplained,
+        "complete": unexplained == 0 and walk_healthy,
     }
 
 
@@ -887,10 +950,12 @@ class InventoryMiner:
 
     def run(self, ctx: MineContext) -> MinerResult:
         ctx.validate_committed_inventory()
+        snapshot = ctx.committed_snapshot
         files, stats = walk_tree(
             ctx.root,
             max_files=MAX_FILES["deep" if ctx.deep else "normal"],
             visible_files=ctx.visible_files,
+            audit_admission=snapshot is not None,
         )
         ctx.validate_committed_inventory()
         mark_build_outputs(files)
@@ -898,9 +963,12 @@ class InventoryMiner:
         mark_example_trees(files)
         mark_test_package_fixtures(files)
         ignored = 0
+        ignored_paths: set[str] = set()
         if ctx.ignore:
             kept = [f for f in files if not is_ignored(f.path, ctx.ignore)]
             ignored = len(files) - len(kept)
+            if snapshot is not None:
+                ignored_paths = {f.path for f in files if is_ignored(f.path, ctx.ignore)}
             files = kept
         root_entries = sorted({info.path.split("/")[0] for info in files})
         stats["dirs"] = len(
@@ -914,6 +982,14 @@ class InventoryMiner:
         data, extra = summarize(ctx.root, files, stats, root_entries)
         data["ignored"] = {"patterns": list(ctx.ignore), "files": ignored}
         data["coverage"] = coverage_block(files, stats, ignored)
+        if snapshot is not None:
+            data["admission_coverage"] = admitted_coverage(
+                frozenset(entry.path for entry in snapshot.snapshot.inventory.files),
+                files,
+                ignored_paths,
+                stats,
+                walk_healthy=data["coverage"]["healthy"],
+            )
         # Selected regular paths travel with the digest. Comparison must never
         # silently depend on the acquisition runner's absolute working-tree path.
         data["evidence_files"] = sorted(
@@ -924,6 +1000,8 @@ class InventoryMiner:
             info.path: info.loc for info in files if info.path in evidence_paths
         }
         warnings: list[str] = []
+        if snapshot is not None and not data["admission_coverage"]["complete"]:
+            warnings.append("committed inventory coverage is incomplete")
         if stats["truncated"]:
             warnings.append("file list truncated; use --depth deep for more")
         if stats["stat_errors"]:
