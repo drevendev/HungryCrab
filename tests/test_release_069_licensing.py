@@ -167,8 +167,11 @@ def test_notice_reference_must_be_in_allowed_inventory(tmp_path: Path) -> None:
         tmp_path, [], root_entries=["COPYRIGHT"], allowed_files=frozenset({"COPYRIGHT"})
     )
     assert "COPYRIGHT" not in hidden.notice_files
-    assert hidden.spdx is None
-    assert "COPYRIGHT" in hidden.license_files
+    assert hidden.spdx == "NOASSERTION"
+    assert hidden.human_review
+    assert hidden.resolution == "unreadable"
+    assert hidden.license_files == ["COPYRIGHT"]
+    assert all(item.path != "LICENSE" for item in hidden.evidence)
 
     admitted = detect_in_repo(
         tmp_path,
