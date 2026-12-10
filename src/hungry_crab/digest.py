@@ -41,6 +41,7 @@ from .errors import CrabError, ExternalCommandError, UsageError
 from .fetch.catch import CatchOptions, catch, parse_since
 from .fetch.git import GitRunner
 from .fetch.issues import read_issues
+from .fetch.strict_committed_snapshot import CommittedSnapshot
 from .fs import is_link_stat, read_text
 from .miners import MINER_NAMES, MineContext, Miner, select_miners
 from .miners.base import bounded_warnings
@@ -1148,3 +1149,66 @@ def run_digest(
     finally:
         if explicit_stage is not None:
             shutil.rmtree(explicit_stage, ignore_errors=True)
+
+
+def run_admitted_digest(
+    snapshot: CommittedSnapshot,
+    options: DigestOptions,
+    *,
+    label: str,
+    url: str | None = None,
+    log: Callable[[str], None] = _noop,
+) -> DigestResult:
+    """Mine one live admitted snapshot into a fresh caller-owned private directory.
+
+    The caller keeps the snapshot and exclusive output-parent scope alive through
+    all consumers. No context acquisition, shared cache lookup or publication
+    occurs here. The resulting evidence still needs the strict Feeder gate.
+    """
+    miners = validate_digest_options(options)
+    if options.out is None:
+        raise UsageError("admitted digest requires a fresh private output directory")
+    if options.wiki_path is not None or options.maw_wiki_path is not None:
+        raise UsageError("admitted digest does not accept a live wiki input")
+
+    ctx = MineContext.from_committed_snapshot(snapshot, label=label, url=url)
+    ctx.depth = options.depth
+    ctx.maw_license = options.maw_license
+    ctx.now = options.now or datetime.now(UTC)
+    ctx.md_budget = (
+        options.md_budget if options.md_budget is not None else MD_BUDGET[options.depth]
+    )
+    ctx.ignore = list(options.ignore)
+    ctx.validate_committed_inventory()
+
+    # Do not resolve the final component: an existing symlink must be refused,
+    # not followed to a different directory. The private parent must already exist.
+    out_dir = options.out.parent.resolve() / options.out.name
+    source = ctx.root.resolve()
+    if out_dir.is_relative_to(source) or source.is_relative_to(out_dir):
+        raise UsageError("admitted digest output must be separate from the admitted snapshot")
+    try:
+        out_dir.mkdir()
+    except FileExistsError as exc:
+        raise UsageError("admitted digest output must not already exist") from exc
+    except OSError as exc:
+        raise _digest_output_error(exc, out_dir, preparing=True) from exc
+
+    completed = False
+    try:
+        started = perf_counter()
+        records = run_miners(ctx, miners, out_dir, log=log)
+        manifest = build_manifest(ctx, records, out_dir, options, perf_counter() - started)
+        _write_json(out_dir / MANIFEST_NAME, manifest)
+        completed = True
+        return DigestResult(
+            out_dir,
+            manifest,
+            cached=False,
+            reuse={"reused": False, "reasons": ["private-admitted-snapshot"]},
+        )
+    except OSError as exc:
+        raise _digest_output_error(exc, out_dir, preparing=False) from exc
+    finally:
+        if not completed:
+            shutil.rmtree(out_dir, ignore_errors=True)
