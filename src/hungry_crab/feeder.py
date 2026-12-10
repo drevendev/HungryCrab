@@ -115,9 +115,7 @@ def _nonnegative_count(value: object) -> bool:
     return type(value) is int and value >= 0
 
 
-def _check_admission(
-    data: dict[str, Any], admitted_snapshot: CommittedSnapshot | None
-) -> bool:
+def _check_admission(data: dict[str, Any], admitted_snapshot: CommittedSnapshot | None) -> bool:
     """Require a trusted admitted input for strict claims, never just a cached manifest."""
     prey = data.get("prey")
     strict = (
@@ -149,8 +147,7 @@ def _check_admission(
         not isinstance(coverage, dict)
         or set(coverage) != {"admitted", "analyzed", "excluded", "unexplained", "complete"}
         or not all(
-            _nonnegative_count(coverage.get(key))
-            for key in ("admitted", "analyzed", "unexplained")
+            _nonnegative_count(coverage.get(key)) for key in ("admitted", "analyzed", "unexplained")
         )
         or coverage["admitted"] != expected_count
         or coverage["complete"] is not True
