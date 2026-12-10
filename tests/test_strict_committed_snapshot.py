@@ -365,9 +365,7 @@ def test_full_admitted_pair_passes_feeder_contract(
             maw, DigestOptions(out=tmp_path / "maw-digest"), label="maw"
         )
         for digest, snapshot in ((prey_digest, prey), (maw_digest, maw)):
-            manifest = _check_digest(
-                digest.out_dir, allow_loss=False, admitted_snapshot=snapshot
-            )
+            manifest = _check_digest(digest.out_dir, allow_loss=False, admitted_snapshot=snapshot)
             assert manifest == digest.manifest
             assert not digest_integrity_errors(digest.out_dir, manifest)
             assert manifest["prey"]["sha"] == snapshot.commit_oid
