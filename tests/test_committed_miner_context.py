@@ -257,6 +257,9 @@ def test_ordinary_manifest_does_not_claim_committed_admission(tmp_path: Path) ->
         "unknown-exclusion",
         "exclusion-bool",
         "unbalanced",
+        "balanced-count-mismatch",
+        "inventory-count-bool",
+        "inventory-count-missing",
         "unexplained",
         "incomplete",
         "tree-loss",
@@ -300,6 +303,13 @@ def test_feeder_strict_admission_gate(tmp_path: Path, case: str) -> None:
             coverage["excluded"] = {"personal": True}
         elif case == "unbalanced":
             coverage["analyzed"] = 2
+        elif case == "balanced-count-mismatch":
+            coverage["analyzed"] = 2
+            coverage["excluded"] = {}
+        elif case == "inventory-count-bool":
+            manifest["coverage"]["files_counted"] = True
+        elif case == "inventory-count-missing":
+            del manifest["coverage"]["files_counted"]
         elif case == "unexplained":
             coverage["unexplained"] = 1
         elif case == "incomplete":
