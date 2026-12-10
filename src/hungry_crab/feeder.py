@@ -30,6 +30,7 @@ from .fetch.catch import CatchOptions, catch, catch_wiki, parse_since, rmtree_fo
 from .fetch.git import GitRunner
 from .fetch.github import GitHubClient
 from .fetch.providers import RepositoryClient, client_for
+from .fetch.strict_committed_snapshot import CommittedSnapshot
 from .licensing.detect import detect_in_repo
 from .maw import MawConfig, maw_slug, relationship_for
 from .sniff import sniff
@@ -92,20 +93,102 @@ def _copy_regular(source: Path, destination: Path) -> None:
     shutil.copyfile(source, destination)
 
 
-def _check_digest(path: Path, *, allow_loss: bool) -> dict[str, Any]:
+_ADMISSION_EXCLUSIONS = frozenset(
+    {
+        "personal",
+        "vcs",
+        "ignored",
+        "vendored-cap",
+        "vendored",
+        "generated",
+        "binary",
+        "lfs",
+        "build-output",
+        "corpus",
+        "examples",
+        "test-package-fixture",
+    }
+)
+
+
+def _nonnegative_count(value: object) -> bool:
+    return type(value) is int and value >= 0
+
+
+def _check_admission(
+    data: dict[str, Any], admitted_snapshot: CommittedSnapshot | None
+) -> bool:
+    """Require a trusted admitted input for strict claims, never just a cached manifest."""
+    prey = data.get("prey")
+    strict = (
+        admitted_snapshot is not None
+        or "admission_identity" in data
+        or "admission_coverage" in data
+        or (isinstance(prey, dict) and prey.get("worktree") == "committed-snapshot")
+    )
+    if not strict:
+        return False
+    if admitted_snapshot is None:
+        raise CrabError("Feeder strict digest lacks a trusted admitted input")
+    identity = data.get("admission_identity")
+    expected_count = len(admitted_snapshot.snapshot.inventory.files)
+    if (
+        not isinstance(identity, dict)
+        or set(identity) != {"commit_oid", "root_oid", "admitted"}
+        or identity.get("commit_oid") != admitted_snapshot.commit_oid
+        or identity.get("root_oid") != admitted_snapshot.root_oid
+        or not _nonnegative_count(identity.get("admitted"))
+        or identity["admitted"] != expected_count
+        or not isinstance(prey, dict)
+        or prey.get("sha") != admitted_snapshot.commit_oid
+        or prey.get("worktree") != "committed-snapshot"
+    ):
+        raise CrabError("Feeder strict digest admission identity mismatch")
+    coverage = data.get("admission_coverage")
+    if (
+        not isinstance(coverage, dict)
+        or set(coverage) != {"admitted", "analyzed", "excluded", "unexplained", "complete"}
+        or not all(
+            _nonnegative_count(coverage.get(key))
+            for key in ("admitted", "analyzed", "unexplained")
+        )
+        or coverage["admitted"] != expected_count
+        or coverage["complete"] is not True
+        or coverage["unexplained"] != 0
+    ):
+        raise CrabError("Feeder strict digest admission coverage incomplete or malformed")
+    excluded = coverage["excluded"]
+    if (
+        not isinstance(excluded, dict)
+        or any(
+            key not in _ADMISSION_EXCLUSIONS or not _nonnegative_count(count)
+            for key, count in excluded.items()
+        )
+        or coverage["analyzed"] + sum(excluded.values()) != expected_count
+    ):
+        raise CrabError("Feeder strict digest admission partition mismatch")
+    return True
+
+
+def _check_digest(
+    path: Path, *, allow_loss: bool, admitted_snapshot: CommittedSnapshot | None = None
+) -> dict[str, Any]:
     _require_regular_export_member(path / "manifest.json")
     data: dict[str, Any] = json.loads((path / "manifest.json").read_text(encoding="utf-8"))
     if incomplete_miners(data):
         raise CrabError("Feeder refuses an incomplete digest")
+    strict = _check_admission(data, admitted_snapshot)
     coverage = data.get("coverage")
-    if not allow_loss and (not isinstance(coverage, dict) or coverage.get("healthy") is not True):
+    if (strict or not allow_loss) and (
+        not isinstance(coverage, dict) or coverage.get("healthy") is not True
+    ):
         raise CrabError(
             "Feeder did not see the whole tree",
             hint="inspect digest coverage or explicitly pass --allow-loss",
         )
     _require_regular_export_member(path / "wiki.json")
     wiki = json.loads((path / "wiki.json").read_text(encoding="utf-8"))
-    if not allow_loss and wiki.get("coverage", {}).get("healthy") is not True:
+    if (strict or not allow_loss) and wiki.get("coverage", {}).get("healthy") is not True:
         raise CrabError(
             "Feeder did not see the whole wiki",
             hint="inspect wiki.json coverage or explicitly pass --allow-loss",
