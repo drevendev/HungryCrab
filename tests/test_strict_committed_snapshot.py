@@ -212,3 +212,104 @@ def test_admitted_digest_private_output(tmp_path: Path, monkeypatch: pytest.Monk
             run_admitted_digest(admitted, DigestOptions(), label="pinned")
         assert sentinel.read_bytes() == b"ordinary cache sentinel"
         assert not (admitted.snapshot.root / "output").exists()
+
+
+@pytest.mark.parametrize("cleanup_denied", [False, True])
+def test_admitted_digest_failure_isolation(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, cleanup_denied: bool
+) -> None:
+    pinned, _, objects = _objects()
+
+    def reader(oid: str, limit: int, timeout: float) -> tuple[str, bytes]:
+        return objects[oid]
+
+    def contents(directory: Path) -> dict[str, bytes]:
+        return {p.name: p.read_bytes() for p in directory.iterdir() if p.is_file()}
+
+    shared = tmp_path / "shared"
+    shared.mkdir()
+    (shared / "manifest.json").write_bytes(b"ordinary cache sentinel")
+    failed = tmp_path / "failed"
+
+    def fail_manifest(*args: object, **kwargs: object) -> None:
+        assert contents(failed)
+        assert not (failed / "manifest.json").exists()
+        raise RuntimeError("synthetic manifest failure")
+
+    def denied_cleanup(path: Path, *, ignore_errors: bool = False) -> None:
+        assert path == failed
+        assert ignore_errors
+
+    with stage_committed_snapshot(
+        pinned,
+        reader,
+        parent=tmp_path,
+        max_commit_bytes=1024,
+        max_entries=1,
+        max_depth=1,
+        max_tree_reads=1,
+        max_tree_bytes=1024,
+        max_file_bytes=6,
+        timeout_seconds=10,
+    ) as admitted:
+        sibling = run_admitted_digest(
+            admitted,
+            DigestOptions(out=tmp_path / "sibling", miners=["inventory"], cache_root=shared),
+            label="pinned",
+        )
+        sibling_before = contents(sibling.out_dir)
+        shared_before = contents(shared)
+        options = DigestOptions(out=failed, miners=["inventory"], cache_root=shared)
+        with monkeypatch.context() as patch:
+            patch.setattr(digest_module, "build_manifest", fail_manifest)
+            if cleanup_denied:
+                patch.setattr(digest_module.shutil, "rmtree", denied_cleanup)
+            with pytest.raises(RuntimeError, match="synthetic manifest failure"):
+                run_admitted_digest(admitted, options, label="pinned")
+
+        assert contents(sibling.out_dir) == sibling_before
+        assert contents(shared) == shared_before
+        assert not (failed / "manifest.json").exists()
+        if cleanup_denied:
+            assert contents(failed)
+            partial = contents(failed)
+            with pytest.raises(UsageError, match="must not already exist"):
+                run_admitted_digest(admitted, options, label="pinned")
+            assert contents(failed) == partial
+        else:
+            assert not failed.exists()
+
+
+def test_admitted_digest_refuses_existing_output_symlink(tmp_path: Path) -> None:
+    pinned, _, objects = _objects()
+
+    def reader(oid: str, limit: int, timeout: float) -> tuple[str, bytes]:
+        return objects[oid]
+
+    target = tmp_path / "target"
+    target.mkdir()
+    sentinel = target / "sentinel"
+    sentinel.write_bytes(b"untouched")
+    link = tmp_path / "output"
+    try:
+        link.symlink_to(target, target_is_directory=True)
+    except (OSError, NotImplementedError):
+        pytest.skip("directory symlinks unavailable")
+
+    with stage_committed_snapshot(
+        pinned,
+        reader,
+        parent=tmp_path,
+        max_commit_bytes=1024,
+        max_entries=1,
+        max_depth=1,
+        max_tree_reads=1,
+        max_tree_bytes=1024,
+        max_file_bytes=6,
+        timeout_seconds=10,
+    ) as admitted:
+        with pytest.raises(UsageError, match="must not already exist"):
+            run_admitted_digest(admitted, DigestOptions(out=link), label="pinned")
+        assert link.is_symlink()
+        assert sentinel.read_bytes() == b"untouched"
+        assert set(target.iterdir()) == {sentinel}
