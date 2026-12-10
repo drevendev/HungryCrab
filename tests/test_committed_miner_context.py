@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
@@ -11,6 +12,7 @@ import pytest
 
 from hungry_crab.digest import DigestOptions, build_manifest, reuse_diagnostics, run_miners
 from hungry_crab.errors import CrabError
+from hungry_crab.feeder import _check_digest
 from hungry_crab.fetch.strict_committed_snapshot import CommittedSnapshot, stage_committed_snapshot
 from hungry_crab.miners import MineContext
 from hungry_crab.miners.inventory import MAX_FILES, InventoryMiner
@@ -236,3 +238,102 @@ def test_ordinary_manifest_does_not_claim_committed_admission(tmp_path: Path) ->
     assert reuse_diagnostics({"admission_coverage": None}, ctx, options, out) == [
         "committed-admission-cache-unqualified"
     ]
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        "valid",
+        "no-trusted-input",
+        "missing",
+        "legacy",
+        "identity-bool",
+        "wrong-commit",
+        "wrong-root",
+        "wrong-prey",
+        "wrong-denominator",
+        "count-bool",
+        "negative-count",
+        "unknown-exclusion",
+        "exclusion-bool",
+        "unbalanced",
+        "balanced-count-mismatch",
+        "inventory-count-bool",
+        "inventory-count-missing",
+        "unexplained",
+        "incomplete",
+        "tree-loss",
+        "wiki-loss",
+    ],
+)
+def test_feeder_strict_admission_gate(tmp_path: Path, case: str) -> None:
+    with _admitted(tmp_path, {"main.py": b"x = 1\n", "CLAUDE.local.md": b"private"}) as snapshot:
+        ctx = MineContext.from_committed_snapshot(snapshot, label="strict")
+        out = tmp_path / "digest"
+        out.mkdir()
+        options = DigestOptions(out=out)
+        records = run_miners(ctx, [InventoryMiner()], out)
+        manifest = build_manifest(ctx, records, out, options, 0)
+        identity = manifest["admission_identity"]
+        coverage = manifest["admission_coverage"]
+        wiki = {"coverage": {"healthy": case != "wiki-loss"}}
+        if case == "missing":
+            del manifest["admission_coverage"]
+        elif case == "legacy":
+            del manifest["admission_coverage"]
+            del manifest["admission_identity"]
+            manifest["prey"]["worktree"] = "clean"
+        elif case == "identity-bool":
+            identity["admitted"] = True
+        elif case == "wrong-commit":
+            identity["commit_oid"] = "1" * 40
+        elif case == "wrong-root":
+            identity["root_oid"] = "1" * 40
+        elif case == "wrong-prey":
+            manifest["prey"]["sha"] = "1" * 40
+        elif case == "wrong-denominator":
+            coverage["admitted"] = 3
+        elif case == "count-bool":
+            coverage["analyzed"] = True
+        elif case == "negative-count":
+            coverage["analyzed"] = -1
+        elif case == "unknown-exclusion":
+            coverage["excluded"] = {"unknown": 1}
+        elif case == "exclusion-bool":
+            coverage["excluded"] = {"personal": True}
+        elif case == "unbalanced":
+            coverage["analyzed"] = 2
+        elif case == "balanced-count-mismatch":
+            coverage["analyzed"] = 2
+            coverage["excluded"] = {}
+        elif case == "inventory-count-bool":
+            manifest["coverage"]["files_counted"] = True
+        elif case == "inventory-count-missing":
+            del manifest["coverage"]["files_counted"]
+        elif case == "unexplained":
+            coverage["unexplained"] = 1
+        elif case == "incomplete":
+            coverage["complete"] = False
+        elif case == "tree-loss":
+            manifest["coverage"]["healthy"] = False
+        (out / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+        (out / "wiki.json").write_text(json.dumps(wiki), encoding="utf-8")
+        admitted = None if case == "no-trusted-input" else snapshot
+        if case == "valid":
+            assert _check_digest(out, allow_loss=True, admitted_snapshot=admitted) == manifest
+        else:
+            with pytest.raises(CrabError, match="Feeder"):
+                _check_digest(out, allow_loss=True, admitted_snapshot=admitted)
+
+
+def test_feeder_strict_empty_admission(tmp_path: Path) -> None:
+    with _admitted(tmp_path, {}) as snapshot:
+        ctx = MineContext.from_committed_snapshot(snapshot, label="empty")
+        out = tmp_path / "digest"
+        out.mkdir()
+        options = DigestOptions(out=out)
+        records = run_miners(ctx, [InventoryMiner()], out)
+        manifest = build_manifest(ctx, records, out, options, 0)
+        (out / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+        (out / "wiki.json").write_text('{"coverage": {"healthy": true}}', encoding="utf-8")
+        assert _check_digest(out, allow_loss=False, admitted_snapshot=snapshot) == manifest
