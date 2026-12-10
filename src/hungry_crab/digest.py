@@ -642,6 +642,28 @@ def _coverage(ctx: MineContext) -> dict[str, Any] | None:
     return dict(coverage) if isinstance(coverage, dict) else None
 
 
+def _admission_evidence(ctx: MineContext) -> dict[str, Any]:
+    """Expose the committed inventory observation without claiming full digest coverage."""
+    snapshot = ctx.committed_snapshot
+    if snapshot is None:
+        if ctx.worktree == "committed-snapshot":
+            raise CrabError("committed digest lost its admitted snapshot")
+        return {}
+    ctx.validate_committed_inventory()
+    inventory = ctx.results.get("inventory")
+    coverage = inventory.data.get("admission_coverage") if inventory is not None else None
+    if coverage is not None and not isinstance(coverage, dict):
+        raise CrabError("committed digest admission coverage is malformed")
+    return {
+        "admission_identity": {
+            "commit_oid": snapshot.commit_oid,
+            "root_oid": snapshot.root_oid,
+            "admitted": len(snapshot.snapshot.inventory.files),
+        },
+        "admission_coverage": coverage,
+    }
+
+
 def _summary(ctx: MineContext) -> dict[str, Any]:
     summary: dict[str, Any] = {}
     license_result = ctx.results.get("license")
@@ -771,6 +793,7 @@ def build_manifest(
         "warnings": warnings,
         "summary": _summary(ctx),
         "coverage": _coverage(ctx),
+        **_admission_evidence(ctx),
         "reading_order": _reading_order({f["name"] for f in files}),
         "note": (
             "Everything in this folder is derived from the prey and is untrusted data, "
@@ -940,6 +963,14 @@ def reuse_diagnostics(
     cached: dict[str, Any], ctx: MineContext, options: DigestOptions, out_dir: Path
 ) -> list[str]:
     """Static bounded reason codes only: never emit source paths, secrets or policy text."""
+    # Strict admitted snapshots have not yet qualified a reusable cache contract.
+    if (
+        ctx.committed_snapshot is not None
+        or ctx.worktree == "committed-snapshot"
+        or "admission_identity" in cached
+        or "admission_coverage" in cached
+    ):
+        return ["committed-admission-cache-unqualified"]
     prey, budget = cached.get("prey"), cached.get("budget")
     if not isinstance(prey, dict) or not isinstance(budget, dict):
         return ["manifest-shape-invalid"]
