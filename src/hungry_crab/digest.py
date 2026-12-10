@@ -1175,9 +1175,7 @@ def run_admitted_digest(
     ctx.depth = options.depth
     ctx.maw_license = options.maw_license
     ctx.now = options.now or datetime.now(UTC)
-    ctx.md_budget = (
-        options.md_budget if options.md_budget is not None else MD_BUDGET[options.depth]
-    )
+    ctx.md_budget = options.md_budget if options.md_budget is not None else MD_BUDGET[options.depth]
     ctx.ignore = list(options.ignore)
     ctx.validate_committed_inventory()
 
