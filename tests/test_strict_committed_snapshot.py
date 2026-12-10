@@ -8,7 +8,9 @@ from types import SimpleNamespace
 
 import pytest
 
-from hungry_crab.errors import CrabError
+from hungry_crab import digest as digest_module
+from hungry_crab.digest import DigestOptions, run_admitted_digest
+from hungry_crab.errors import CrabError, UsageError
 from hungry_crab.fetch import strict_committed_snapshot
 from hungry_crab.fetch.strict_committed_snapshot import stage_committed_snapshot
 
@@ -147,3 +149,66 @@ def test_commit_time_is_charged_to_tree(tmp_path: Path, monkeypatch: pytest.Monk
         pytest.fail("expired commit/tree was admitted")
     assert calls == [pinned, root]
     assert not list(tmp_path.iterdir())
+
+
+def test_admitted_digest_private_output(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    pinned, root, objects = _objects()
+
+    def reader(oid: str, limit: int, timeout: float) -> tuple[str, bytes]:
+        return objects[oid]
+
+    def unexpected_acquisition(*args: object, **kwargs: object) -> None:
+        pytest.fail("admitted digest must not prepare a live context")
+
+    monkeypatch.setattr(digest_module, "prepare_context", unexpected_acquisition)
+    shared = tmp_path / "shared"
+    shared.mkdir()
+    sentinel = shared / "manifest.json"
+    sentinel.write_bytes(b"ordinary cache sentinel")
+    with stage_committed_snapshot(
+        pinned,
+        reader,
+        parent=tmp_path,
+        max_commit_bytes=1024,
+        max_entries=1,
+        max_depth=1,
+        max_tree_reads=1,
+        max_tree_bytes=1024,
+        max_file_bytes=6,
+        timeout_seconds=10,
+    ) as admitted:
+        first = run_admitted_digest(
+            admitted,
+            DigestOptions(out=tmp_path / "first", miners=["inventory"], cache_root=shared),
+            label="pinned",
+        )
+        second = run_admitted_digest(
+            admitted,
+            DigestOptions(out=tmp_path / "second", miners=["inventory"], cache_root=shared),
+            label="pinned",
+        )
+        assert not first.cached and not second.cached
+        assert first.out_dir != second.out_dir
+        assert first.manifest["admission_identity"] == {
+            "commit_oid": pinned,
+            "root_oid": root,
+            "admitted": 1,
+        }
+        assert second.manifest["admission_identity"] == first.manifest["admission_identity"]
+        assert first.manifest["admission_coverage"]["unexplained"] == 0
+        assert first.manifest_path.is_file()
+        assert second.manifest_path.is_file()
+        before = first.manifest_path.read_bytes()
+        with pytest.raises(UsageError, match="must not already exist"):
+            run_admitted_digest(admitted, DigestOptions(out=first.out_dir), label="pinned")
+        assert first.manifest_path.read_bytes() == before
+        with pytest.raises(UsageError, match="separate"):
+            run_admitted_digest(
+                admitted,
+                DigestOptions(out=admitted.snapshot.root / "output"),
+                label="pinned",
+            )
+        with pytest.raises(UsageError, match="fresh private"):
+            run_admitted_digest(admitted, DigestOptions(), label="pinned")
+        assert sentinel.read_bytes() == b"ordinary cache sentinel"
+        assert not (admitted.snapshot.root / "output").exists()
