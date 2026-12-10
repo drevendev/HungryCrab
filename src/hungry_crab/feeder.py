@@ -164,6 +164,13 @@ def _check_admission(data: dict[str, Any], admitted_snapshot: CommittedSnapshot 
         or coverage["analyzed"] + sum(excluded.values()) != expected_count
     ):
         raise CrabError("Feeder strict digest admission partition mismatch")
+    inventory_coverage = data.get("coverage")
+    if (
+        not isinstance(inventory_coverage, dict)
+        or not _nonnegative_count(inventory_coverage.get("files_counted"))
+        or inventory_coverage["files_counted"] != coverage["analyzed"]
+    ):
+        raise CrabError("Feeder strict digest inventory analyzed count mismatch")
     return True
 
 
