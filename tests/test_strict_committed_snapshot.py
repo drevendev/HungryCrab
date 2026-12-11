@@ -391,6 +391,26 @@ def test_full_admitted_pair_passes_feeder_contract(
             assert side.root is None
             assert side.find_files("*") == ["file"]
             assert side.inventory == selected
+            assert side.evidence("file").path == "file"
+            for invalid in ("fake", "", "../file", "File", "file/child"):
+                with pytest.raises(CrabError, match="outside the admitted inventory"):
+                    side.evidence(invalid)
+
+            # A later miner or caller must not expand the sealed selection.
+            side.inventory["evidence_files"] = ["file", "fake"]
+            with pytest.raises(CrabError, match="outside the admitted inventory"):
+                side.evidence("fake")
+            side.inventory["evidence_files"] = ["file"]
+
+            # Workflow paths can come directly from miner data, not find_files.
+            side.ci = {"workflows": [{"path": "fake", "matrix": True}]}
+            with pytest.raises(CrabError, match="outside the admitted inventory"):
+                candidates_module._workflow_evidence(side, "matrix")
+            side.ci = {"workflows": [{"path": "file", "matrix": True}]}
+            assert candidates_module._workflow_evidence(side, "matrix")[0].path == "file"
+
+            legacy = Side(label="legacy", sha=snapshot.commit_oid, url=None, root=None)
+            assert legacy.evidence("unselected").path == "unselected"
 
             # Preserve file size and all manifest identities while substituting
             # the evidence path and line-map key in the private artifact.
