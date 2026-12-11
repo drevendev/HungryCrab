@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import quote
 
-from ..digest import failed_miners, worktree_fingerprint
+from ..digest import DigestResult, failed_miners, read_admitted_inventory, worktree_fingerprint
 from ..errors import CrabError
 from ..fetch.bounded import run_bounded
 from ..fetch.git import SAFE_CONFIG, GitRunner, git_env, git_executable
@@ -123,7 +123,6 @@ class Side:
         data = {name: _load(digest_dir / file_name) for name, file_name in _DIGEST_FILES.items()}
         manifest = data["manifest"]
         prey = as_dict(manifest.get("prey"))
-        traits = as_dict(data["traits"].get("traits"))
         recorded_root = prey.get("root")
         if objects is not None:
             existing = data["inventory"].get("evidence_files")
@@ -155,6 +154,44 @@ class Side:
                 or worktree_fingerprint(git, side_root) != "clean"
             ):
                 side_root = None
+        return cls._from_data(digest_dir, data, side_root)
+
+    @classmethod
+    def load_admitted(cls, result: DigestResult) -> Side:
+        """Load a private admitted digest without treating its root hint as a capability.
+
+        This binds the selected inventory only. The caller must retain the original
+        producer result, validate admission, and own the private digest output scope.
+        Other artifacts and final publication require their separate integrity gates.
+        """
+        inventory = read_admitted_inventory(result)
+        paths = inventory.get("evidence_files")
+        lines = inventory.get("evidence_lines")
+        if (
+            not isinstance(paths, list)
+            or any(not isinstance(path, str) or not _evidence_path(path) for path in paths)
+            or len(paths) != len(set(paths))
+            or not isinstance(lines, dict)
+            or set(lines) != set(paths)
+            or any(type(count) is not int or count < 0 for count in lines.values())
+        ):
+            raise CrabError("admitted inventory has invalid selected evidence")
+        data = {
+            name: _load(result.out_dir / file_name)
+            for name, file_name in _DIGEST_FILES.items()
+            if name not in {"inventory", "manifest"}
+        }
+        data["inventory"] = inventory
+        data["manifest"] = result.manifest
+        return cls._from_data(result.out_dir, data, None)
+
+    @classmethod
+    def _from_data(
+        cls, digest_dir: Path, data: dict[str, dict[str, Any]], side_root: Path | None
+    ) -> Side:
+        manifest = data["manifest"]
+        prey = as_dict(manifest.get("prey"))
+        traits = as_dict(data["traits"].get("traits"))
         return cls(
             label=str(prey.get("label") or digest_dir.parent.name),
             sha=str(prey.get("sha") or ""),
