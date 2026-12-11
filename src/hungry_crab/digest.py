@@ -51,6 +51,7 @@ from .typeutil import as_list
 SCHEMA = "hungry-crab.digest/1"
 MD_BUDGET = {"normal": 3500, "deep": 12000}
 TOTAL_BUDGET = 30_000
+_ADMITTED_INVENTORY_BYTES = 50_000_000
 
 
 def _noop(_: str) -> None:
@@ -82,10 +83,46 @@ class DigestResult:
     manifest: dict[str, Any]
     cached: bool
     reuse: dict[str, Any] | None = None
+    # Private in-memory producer receipt, never recovered from an exported manifest.
+    admitted_inventory_sha256: str | None = None
 
     @property
     def manifest_path(self) -> Path:
         return self.out_dir / "manifest.json"
+
+
+def _admitted_inventory_bytes(path: Path) -> bytes:
+    """Read one bounded regular member in the caller's exclusive private output scope."""
+    try:
+        if is_link_stat(path.lstat()) or not path.is_file():
+            raise CrabError("admitted inventory is not a regular file")
+        with path.open("rb") as stream:
+            raw = stream.read(_ADMITTED_INVENTORY_BYTES + 1)
+    except OSError as exc:
+        raise CrabError("admitted inventory is unavailable") from exc
+    if len(raw) > _ADMITTED_INVENTORY_BYTES:
+        raise CrabError("admitted inventory exceeds its byte limit")
+    return raw
+
+
+def read_admitted_inventory(result: DigestResult) -> dict[str, Any]:
+    """Consume the exact producer-bound inventory bytes, not a manifest's claim.
+
+    The caller must retain the original in-memory result and exclusive private
+    output scope. This is not a complete digest, snapshot or publication check.
+    """
+    if result.admitted_inventory_sha256 is None:
+        raise CrabError("admitted inventory has no trusted producer receipt")
+    raw = _admitted_inventory_bytes(result.out_dir / "inventory.json")
+    if hashlib.sha256(raw).hexdigest() != result.admitted_inventory_sha256:
+        raise CrabError("admitted inventory byte identity mismatch")
+    try:
+        loaded = json.loads(raw)
+    except (ValueError, RecursionError) as exc:
+        raise CrabError("admitted inventory JSON is invalid") from exc
+    if not isinstance(loaded, dict):
+        raise CrabError("admitted inventory JSON must be an object")
+    return loaded
 
 
 def _load_json(path: Path) -> dict[str, Any] | None:
@@ -1197,6 +1234,12 @@ def run_admitted_digest(
         started = perf_counter()
         records = run_miners(ctx, miners, out_dir, log=log)
         manifest = build_manifest(ctx, records, out_dir, options, perf_counter() - started)
+        inventory = out_dir / "inventory.json"
+        inventory_sha256 = (
+            hashlib.sha256(_admitted_inventory_bytes(inventory)).hexdigest()
+            if inventory.exists()
+            else None
+        )
         _write_json(out_dir / MANIFEST_NAME, manifest)
         completed = True
         return DigestResult(
@@ -1204,6 +1247,7 @@ def run_admitted_digest(
             manifest,
             cached=False,
             reuse={"reused": False, "reasons": ["private-admitted-snapshot"]},
+            admitted_inventory_sha256=inventory_sha256,
         )
     except OSError as exc:
         raise _digest_output_error(exc, out_dir, preparing=False) from exc
