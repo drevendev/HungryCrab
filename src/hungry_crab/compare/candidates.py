@@ -115,6 +115,7 @@ class Side:
     signals: dict[str, Any] = field(default_factory=dict)
     manifest: dict[str, Any] = field(default_factory=dict)
     inventory: dict[str, Any] = field(default_factory=dict)
+    _admitted_paths: frozenset[str] | None = field(default=None, repr=False)
 
     @classmethod
     def load(
@@ -183,7 +184,9 @@ class Side:
         }
         data["inventory"] = inventory
         data["manifest"] = result.manifest
-        return cls._from_data(result.out_dir, data, None)
+        side = cls._from_data(result.out_dir, data, None)
+        side._admitted_paths = frozenset(paths)
+        return side
 
     @classmethod
     def _from_data(
@@ -249,6 +252,8 @@ class Side:
         return None
 
     def evidence(self, path: str, note: str = "") -> Evidence:
+        if self._admitted_paths is not None and path not in self._admitted_paths:
+            raise CrabError("file evidence is outside the admitted inventory")
         return Evidence(path=path, url=self.blob_url(path), note=note)
 
     def find_files(self, pattern: str, *, limit: int = 3) -> list[str]:
