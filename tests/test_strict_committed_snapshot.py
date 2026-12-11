@@ -10,6 +10,8 @@ from types import SimpleNamespace
 import pytest
 
 from hungry_crab import digest as digest_module
+from hungry_crab.compare import candidates as candidates_module
+from hungry_crab.compare.candidates import Side
 from hungry_crab.digest import (
     DigestOptions,
     DigestResult,
@@ -337,6 +339,7 @@ def test_full_admitted_pair_passes_feeder_contract(
         pytest.fail("the admitted pair must not acquire a live context")
 
     monkeypatch.setattr(digest_module, "prepare_context", unexpected_acquisition)
+    monkeypatch.setattr(candidates_module, "GitRunner", unexpected_acquisition)
     with (
         stage_committed_snapshot(
             prey_oid,
@@ -383,6 +386,11 @@ def test_full_admitted_pair_passes_feeder_contract(
             selected = read_admitted_inventory(digest)
             assert selected["evidence_files"] == ["file"]
             assert set(selected["evidence_lines"]) == {"file"}
+            side = Side.load_admitted(digest)
+            assert side.sha == snapshot.commit_oid
+            assert side.root is None
+            assert side.find_files("*") == ["file"]
+            assert side.inventory == selected
 
             # Preserve file size and all manifest identities while substituting
             # the evidence path and line-map key in the private artifact.
@@ -392,12 +400,16 @@ def test_full_admitted_pair_passes_feeder_contract(
             assert not digest_integrity_errors(digest.out_dir, manifest)
             with pytest.raises(CrabError, match="inventory byte identity mismatch"):
                 read_admitted_inventory(digest)
+            with pytest.raises(CrabError, match="inventory byte identity mismatch"):
+                Side.load_admitted(digest)
             inventory.write_bytes(raw)
             assert read_admitted_inventory(digest) == selected
 
             unsealed = DigestResult(digest.out_dir, manifest, cached=False)
             with pytest.raises(CrabError, match="no trusted producer receipt"):
                 read_admitted_inventory(unsealed)
+            with pytest.raises(CrabError, match="no trusted producer receipt"):
+                Side.load_admitted(unsealed)
         with pytest.raises(CrabError, match="admission identity mismatch"):
             _check_digest(prey_digest.out_dir, allow_loss=True, admitted_snapshot=maw)
         with pytest.raises(CrabError, match="lacks a trusted admitted input"):
