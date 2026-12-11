@@ -10,7 +10,12 @@ from types import SimpleNamespace
 import pytest
 
 from hungry_crab import digest as digest_module
-from hungry_crab.digest import DigestOptions, run_admitted_digest
+from hungry_crab.digest import (
+    DigestOptions,
+    DigestResult,
+    read_admitted_inventory,
+    run_admitted_digest,
+)
 from hungry_crab.digest_integrity import digest_integrity_errors
 from hungry_crab.errors import CrabError, UsageError
 from hungry_crab.feeder import _check_digest
@@ -372,6 +377,27 @@ def test_full_admitted_pair_passes_feeder_contract(
             wiki = json.loads((digest.out_dir / "wiki.json").read_text(encoding="utf-8"))
             assert wiki["available"] is False
             assert wiki["page_count"] == 0
+            inventory = digest.out_dir / "inventory.json"
+            raw = inventory.read_bytes()
+            assert digest.admitted_inventory_sha256 == hashlib.sha256(raw).hexdigest()
+            selected = read_admitted_inventory(digest)
+            assert selected["evidence_files"] == ["file"]
+            assert set(selected["evidence_lines"]) == {"file"}
+
+            # Preserve file size and all manifest identities while substituting
+            # the evidence path and line-map key in the private artifact.
+            substituted = raw.replace(b'"file"', b'"fake"')
+            assert len(substituted) == len(raw) and substituted != raw
+            inventory.write_bytes(substituted)
+            assert not digest_integrity_errors(digest.out_dir, manifest)
+            with pytest.raises(CrabError, match="inventory byte identity mismatch"):
+                read_admitted_inventory(digest)
+            inventory.write_bytes(raw)
+            assert read_admitted_inventory(digest) == selected
+
+            unsealed = DigestResult(digest.out_dir, manifest, cached=False)
+            with pytest.raises(CrabError, match="no trusted producer receipt"):
+                read_admitted_inventory(unsealed)
         with pytest.raises(CrabError, match="admission identity mismatch"):
             _check_digest(prey_digest.out_dir, allow_loss=True, admitted_snapshot=maw)
         with pytest.raises(CrabError, match="lacks a trusted admitted input"):
