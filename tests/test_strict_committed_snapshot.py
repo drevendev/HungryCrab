@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -10,7 +11,9 @@ import pytest
 
 from hungry_crab import digest as digest_module
 from hungry_crab.digest import DigestOptions, run_admitted_digest
+from hungry_crab.digest_integrity import digest_integrity_errors
 from hungry_crab.errors import CrabError, UsageError
+from hungry_crab.feeder import _check_digest
 from hungry_crab.fetch import strict_committed_snapshot
 from hungry_crab.fetch.strict_committed_snapshot import stage_committed_snapshot
 
@@ -21,8 +24,8 @@ def _oid(kind: str, payload: bytes) -> str:
     ).hexdigest()
 
 
-def _objects() -> tuple[str, str, dict[str, tuple[str, bytes]]]:
-    blob = _oid("blob", b"pinned")
+def _objects(payload: bytes = b"pinned") -> tuple[str, str, dict[str, tuple[str, bytes]]]:
+    blob = _oid("blob", payload)
     tree = b"100644 file\0" + bytes.fromhex(blob)
     root = _oid("tree", tree)
     commit = f"tree {root}\n\nmessage\n".encode("ascii")
@@ -33,7 +36,7 @@ def _objects() -> tuple[str, str, dict[str, tuple[str, bytes]]]:
         {
             pinned: ("commit", commit),
             root: ("tree", tree),
-            blob: ("blob", b"pinned"),
+            blob: ("blob", payload),
         },
     )
 
@@ -313,3 +316,63 @@ def test_admitted_digest_refuses_existing_output_symlink(tmp_path: Path) -> None
         assert link.is_symlink()
         assert sentinel.read_bytes() == b"untouched"
         assert set(target.iterdir()) == {sentinel}
+
+
+def test_full_admitted_pair_passes_feeder_contract(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    prey_oid, _, prey_objects = _objects()
+    maw_oid, _, maw_objects = _objects(b"target")
+    objects = {**prey_objects, **maw_objects}
+
+    def reader(oid: str, limit: int, timeout: float) -> tuple[str, bytes]:
+        return objects[oid]
+
+    def unexpected_acquisition(*args: object, **kwargs: object) -> None:
+        pytest.fail("the admitted pair must not acquire a live context")
+
+    monkeypatch.setattr(digest_module, "prepare_context", unexpected_acquisition)
+    with (
+        stage_committed_snapshot(
+            prey_oid,
+            reader,
+            parent=tmp_path,
+            max_commit_bytes=1024,
+            max_entries=1,
+            max_depth=1,
+            max_tree_reads=1,
+            max_tree_bytes=1024,
+            max_file_bytes=6,
+            timeout_seconds=10,
+        ) as prey,
+        stage_committed_snapshot(
+            maw_oid,
+            reader,
+            parent=tmp_path,
+            max_commit_bytes=1024,
+            max_entries=1,
+            max_depth=1,
+            max_tree_reads=1,
+            max_tree_bytes=1024,
+            max_file_bytes=6,
+            timeout_seconds=10,
+        ) as maw,
+    ):
+        prey_digest = run_admitted_digest(
+            prey, DigestOptions(out=tmp_path / "prey-digest"), label="prey"
+        )
+        maw_digest = run_admitted_digest(
+            maw, DigestOptions(out=tmp_path / "maw-digest"), label="maw"
+        )
+        for digest, snapshot in ((prey_digest, prey), (maw_digest, maw)):
+            manifest = _check_digest(digest.out_dir, allow_loss=False, admitted_snapshot=snapshot)
+            assert manifest == digest.manifest
+            assert not digest_integrity_errors(digest.out_dir, manifest)
+            assert manifest["prey"]["sha"] == snapshot.commit_oid
+            wiki = json.loads((digest.out_dir / "wiki.json").read_text(encoding="utf-8"))
+            assert wiki["available"] is False
+            assert wiki["page_count"] == 0
+        with pytest.raises(CrabError, match="admission identity mismatch"):
+            _check_digest(prey_digest.out_dir, allow_loss=True, admitted_snapshot=maw)
+        with pytest.raises(CrabError, match="lacks a trusted admitted input"):
+            _check_digest(maw_digest.out_dir, allow_loss=True)
