@@ -3,12 +3,15 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+import pytest
+
 from conftest import FIXED_NOW
 from helpers import read_json
 
 from hungry_crab.cache import Target
 from hungry_crab.compare import (
     CompareOptions,
+    _compare_loaded_sides,
     apply_hunger,
     compare_digests,
     load_menu,
@@ -45,6 +48,29 @@ def test_other_stack_uptake_override_changes_cross_stack_scores(
     assert cross, "the fixture must exercise a real cross-stack test nutrient"
     by_id = {card.id: card for card in zero.candidates}
     assert all(by_id[card.id].uptake == 0 and by_id[card.id].score < card.score for card in cross)
+
+
+
+def test_compare_loaded_sides_preserves_output_without_reloading(
+    npm_digest: DigestResult, py_digest: DigestResult, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    opts = CompareOptions(now=FIXED_NOW)
+    expected = compare_digests(npm_digest.out_dir, py_digest.out_dir, options=opts)
+    prey = Side.load(npm_digest.out_dir)
+    maw = Side.load(py_digest.out_dir)
+
+    def refuse_reload(*args: object, **kwargs: object) -> Side:
+        pytest.fail("loaded-side comparison must not reload the digest")
+
+    monkeypatch.setattr(Side, "load", refuse_reload)
+    result = _compare_loaded_sides(
+        prey, maw, prey_dir=npm_digest.out_dir, maw_dir=py_digest.out_dir, opts=opts
+    )
+    assert result.prey is prey and result.maw is maw
+    assert result.menu == expected.menu
+    assert result.gap_md == expected.gap_md
+    assert result.menu_md == expected.menu_md
+    assert result.prey_dir == expected.prey_dir and result.maw_dir == expected.maw_dir
 
 
 def test_side_loads_a_digest(npm_digest: DigestResult, npm_app: Path) -> None:
