@@ -4,7 +4,6 @@ import json
 from pathlib import Path
 
 import pytest
-
 from conftest import FIXED_NOW
 from helpers import read_json
 
@@ -48,7 +47,6 @@ def test_other_stack_uptake_override_changes_cross_stack_scores(
     assert cross, "the fixture must exercise a real cross-stack test nutrient"
     by_id = {card.id: card for card in zero.candidates}
     assert all(by_id[card.id].uptake == 0 and by_id[card.id].score < card.score for card in cross)
-
 
 
 def test_compare_loaded_sides_preserves_output_without_reloading(
