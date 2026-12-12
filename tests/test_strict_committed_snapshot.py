@@ -425,6 +425,23 @@ def test_full_admitted_pair_passes_feeder_contract(
             inventory.write_bytes(raw)
             assert read_admitted_inventory(digest) == selected
 
+            # Keep JSON valid and byte length unchanged while changing a scoring input.
+            traits_path = digest.out_dir / "traits.json"
+            original_traits = traits_path.read_bytes()
+            substituted_traits = original_traits.replace(b'"traits"', b'"fraits"', 1)
+            assert substituted_traits != original_traits
+            assert len(substituted_traits) == len(original_traits)
+            assert not digest_integrity_errors(digest.out_dir, manifest)
+            traits_path.write_bytes(substituted_traits)
+            assert not digest_integrity_errors(digest.out_dir, manifest)
+            with pytest.raises(CrabError, match="JSON byte identity mismatch: traits.json"):
+                Side.load_admitted(digest)
+            traits_path.unlink()
+            with pytest.raises(CrabError, match="traits.json is unavailable"):
+                Side.load_admitted(digest)
+            traits_path.write_bytes(original_traits)
+            assert Side.load_admitted(digest).traits == json.loads(original_traits)["traits"]
+
             unsealed = DigestResult(digest.out_dir, manifest, cached=False)
             with pytest.raises(CrabError, match="no trusted producer receipt"):
                 read_admitted_inventory(unsealed)
