@@ -10,7 +10,13 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import quote
 
-from ..digest import DigestResult, failed_miners, read_admitted_inventory, worktree_fingerprint
+from ..digest import (
+    DigestResult,
+    failed_miners,
+    read_admitted_inventory,
+    read_admitted_json,
+    worktree_fingerprint,
+)
 from ..errors import CrabError
 from ..fetch.bounded import run_bounded
 from ..fetch.git import SAFE_CONFIG, GitRunner, git_env, git_executable
@@ -161,9 +167,10 @@ class Side:
     def load_admitted(cls, result: DigestResult) -> Side:
         """Load a private admitted digest without treating its root hint as a capability.
 
-        This binds the selected inventory only. The caller must retain the original
-        producer result, validate admission, and own the private digest output scope.
-        Other artifacts and final publication require their separate integrity gates.
+        This binds the selected inventory and producer JSON consumed by Compare.
+        The caller must retain the original producer result, validate admission,
+        and own the private digest output scope. Final publication requires its
+        separate integrity gates.
         """
         inventory = read_admitted_inventory(result)
         paths = inventory.get("evidence_files")
@@ -178,7 +185,7 @@ class Side:
         ):
             raise CrabError("admitted inventory has invalid selected evidence")
         data = {
-            name: _load(result.out_dir / file_name)
+            name: read_admitted_json(result, file_name)
             for name, file_name in _DIGEST_FILES.items()
             if name not in {"inventory", "manifest"}
         }

@@ -208,6 +208,19 @@ def test_admitted_digest_private_output(tmp_path: Path, monkeypatch: pytest.Monk
         assert first.manifest["admission_coverage"]["unexplained"] == 0
         assert first.manifest_path.is_file()
         assert second.manifest_path.is_file()
+
+        # An omitted producer is empty, but an unreceipted member is not evidence.
+        assert first.admitted_json_sha256 is not None
+        assert "traits.json" not in first.admitted_json_sha256
+        traits_path = first.out_dir / "traits.json"
+        assert not traits_path.exists()
+        assert Side.load_admitted(first).traits == {}
+        traits_path.write_text('{"traits": {"has_precommit": true}}', encoding="utf-8")
+        with pytest.raises(CrabError, match=r"unexpected admitted JSON member: traits\.json"):
+            Side.load_admitted(first)
+        traits_path.unlink()
+        assert Side.load_admitted(first).traits == {}
+        assert Side.load_admitted(second).traits == {}
         before = first.manifest_path.read_bytes()
         with pytest.raises(UsageError, match="must not already exist"):
             run_admitted_digest(admitted, DigestOptions(out=first.out_dir), label="pinned")
@@ -424,6 +437,23 @@ def test_full_admitted_pair_passes_feeder_contract(
                 Side.load_admitted(digest)
             inventory.write_bytes(raw)
             assert read_admitted_inventory(digest) == selected
+
+            # Keep JSON valid and byte length unchanged while changing a scoring input.
+            traits_path = digest.out_dir / "traits.json"
+            original_traits = traits_path.read_bytes()
+            substituted_traits = original_traits.replace(b'"traits"', b'"fraits"', 1)
+            assert substituted_traits != original_traits
+            assert len(substituted_traits) == len(original_traits)
+            assert not digest_integrity_errors(digest.out_dir, manifest)
+            traits_path.write_bytes(substituted_traits)
+            assert not digest_integrity_errors(digest.out_dir, manifest)
+            with pytest.raises(CrabError, match=r"JSON byte identity mismatch: traits\.json"):
+                Side.load_admitted(digest)
+            traits_path.unlink()
+            with pytest.raises(CrabError, match=r"traits\.json is unavailable"):
+                Side.load_admitted(digest)
+            traits_path.write_bytes(original_traits)
+            assert Side.load_admitted(digest).traits == json.loads(original_traits)["traits"]
 
             unsealed = DigestResult(digest.out_dir, manifest, cached=False)
             with pytest.raises(CrabError, match="no trusted producer receipt"):
