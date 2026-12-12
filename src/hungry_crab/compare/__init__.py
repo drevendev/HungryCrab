@@ -148,6 +148,30 @@ def compare_digests(
     maw = Side.load(maw_dir, root=maw_root)
     if not opts.allow_partial:
         _refuse_partial(prey, maw, prey_dir, maw_dir)
+    return _compare_loaded_sides(
+        prey,
+        maw,
+        prey_dir=prey_dir,
+        maw_dir=maw_dir,
+        prey_root=prey_root,
+        maw_root=maw_root,
+        prey_objects=prey_objects,
+        opts=opts,
+    )
+
+
+def _compare_loaded_sides(
+    prey: Side,
+    maw: Side,
+    *,
+    prey_dir: Path,
+    maw_dir: Path,
+    opts: CompareOptions,
+    prey_root: Path | None = None,
+    maw_root: Path | None = None,
+    prey_objects: Path | None = None,
+) -> CompareResult:
+    """Compare already loaded sides; the caller owns loading and integrity checks."""
     maw_spdx = opts.maw_license or maw.spdx
     repository = as_dict(as_dict(prey.manifest.get("prey")).get("repository"))
     relationship = Relationship(opts.relationship)
