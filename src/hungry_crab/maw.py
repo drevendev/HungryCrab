@@ -555,6 +555,7 @@ def relationship_for(
     *,
     maw_owner: str | None = None,
     repository: dict[str, Any] | None = None,
+    infer_maw_owner: bool = True,
 ) -> Relationship:
     """Whether this prey is a stranger's code, our own, or something we stopped asking about.
 
@@ -564,6 +565,7 @@ def relationship_for(
 
     Without repository metadata this is a preliminary account relationship. Sniff and compare
     resolve it again after fetching fork provenance; unknown final metadata cannot grant OWN.
+    Admitted callers disable origin inference and supply only a verified account, if known.
     """
     if config.trust.bypass_license:
         return Relationship.BYPASS
@@ -571,7 +573,7 @@ def relationship_for(
     if owner is None:
         return Relationship.FOREIGN
     mine = maw_owner
-    if config.trust.same_owner and mine is None:
+    if infer_maw_owner and config.trust.same_owner and mine is None:
         mine = prey_owner(maw_slug(config.root))
 
     def trusted(account: str) -> bool:
