@@ -161,7 +161,6 @@ def compare_digests(
     )
 
 
-
 def _require_full_admitted_producers(result: DigestResult) -> None:
     """A full-profile comparison cannot treat an omitted producer as an empty fact."""
     records = result.manifest.get("miners")
