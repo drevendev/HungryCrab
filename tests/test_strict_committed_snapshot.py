@@ -500,7 +500,7 @@ def test_full_admitted_pair_passes_feeder_contract(
             incomplete = replace(prey_digest, manifest={**prey_digest.manifest, "miners": records})
             with pytest.raises(CrabError, match="incomplete producer: traits"):
                 compare_admitted_digests(incomplete, maw_digest)
-        missing_receipt = replace(prey_digest, admitted_json_sha256={})
+        missing_receipt = replace(maw_digest, admitted_json_sha256={})
         with pytest.raises(CrabError, match="complete admitted JSON receipts"):
             compare_admitted_digests(prey_digest, missing_receipt)
 
