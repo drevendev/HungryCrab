@@ -494,9 +494,7 @@ def test_full_admitted_pair_passes_feeder_contract(
             compare_admitted_digests(prey_digest, prey_digest)
         for status in ("failed", "blocked"):
             records = [
-                {**record, "status": status, "ok": False}
-                if record["name"] == "traits"
-                else record
+                {**record, "status": status, "ok": False} if record["name"] == "traits" else record
                 for record in prey_digest.manifest["miners"]
             ]
             incomplete = replace(prey_digest, manifest={**prey_digest.manifest, "miners": records})
