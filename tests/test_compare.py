@@ -1,13 +1,15 @@
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
 from conftest import FIXED_NOW
 from helpers import read_json
 
-from hungry_crab.cache import Target
+from hungry_crab import maw as maw_module
+from hungry_crab.cache import Slug, Target
 from hungry_crab.compare import (
     CompareOptions,
     _compare_loaded_sides,
@@ -20,6 +22,7 @@ from hungry_crab.compare import (
 )
 from hungry_crab.compare.candidates import Side
 from hungry_crab.digest import DigestOptions, DigestResult
+from hungry_crab.maw import MawConfig, TrustSettings
 from hungry_crab.nutrients import Candidate, Evidence
 from hungry_crab.tokens import estimate_tokens
 
@@ -69,6 +72,80 @@ def test_compare_loaded_sides_preserves_output_without_reloading(
     assert result.gap_md == expected.gap_md
     assert result.menu_md == expected.menu_md
     assert result.prey_dir == expected.prey_dir and result.maw_dir == expected.maw_dir
+
+
+@pytest.mark.parametrize(
+    ("owner", "trusted", "repository", "expected"),
+    [
+        ("acme", [], {"fork": False}, "own"),
+        ("other", [], {"fork": False}, "foreign"),
+        (None, [], {"fork": False}, "foreign"),
+        (None, ["acme"], {"fork": False}, "own"),
+        ("acme", [], {"fork": True}, "foreign"),
+        (
+            "acme",
+            [],
+            {
+                "fork": True,
+                "parent": {"full_name": "acme/parent"},
+                "source": {"full_name": "stranger/source"},
+            },
+            "foreign",
+        ),
+    ],
+)
+def test_strict_compare_uses_only_admitted_maw_owner(
+    npm_digest: DigestResult,
+    py_digest: DigestResult,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    owner: str | None,
+    trusted: list[str],
+    repository: dict[str, object],
+    expected: str,
+) -> None:
+    prey = Side.load(npm_digest.out_dir)
+    prey = replace(
+        prey,
+        url="https://github.com/acme/prey",
+        manifest={
+            **prey.manifest,
+            "prey": {**prey.manifest["prey"], "repository": repository},
+        },
+    )
+    maw = Side.load(py_digest.out_dir)
+    config = MawConfig(root=tmp_path, trust=TrustSettings(owners=trusted))
+
+    def refuse_origin(root: Path) -> Slug:
+        pytest.fail("strict Compare must not inspect the live maw origin")
+
+    monkeypatch.setattr(maw_module, "maw_slug", refuse_origin)
+    result = _compare_loaded_sides(
+        prey,
+        maw,
+        prey_dir=npm_digest.out_dir,
+        maw_dir=py_digest.out_dir,
+        opts=CompareOptions(now=FIXED_NOW, maw_config=config),
+        strict_admitted=True,
+        admitted_maw_owner=owner,
+    )
+    assert result.verdict["relationship"] == expected
+    assert result.verdict["admitted_maw_owner"] == owner
+    assert result.menu["verdict"] == result.verdict
+
+
+def test_ordinary_relationship_still_infers_origin(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(
+        maw_module, "maw_slug", lambda root: Slug.parse("https://github.com/acme/maw")
+    )
+    relationship = maw_module.relationship_for(
+        Slug.parse("https://github.com/acme/prey"),
+        MawConfig(root=tmp_path),
+        repository={"fork": False},
+    )
+    assert relationship.value == "own"
 
 
 def test_side_loads_a_digest(npm_digest: DigestResult, npm_app: Path) -> None:
