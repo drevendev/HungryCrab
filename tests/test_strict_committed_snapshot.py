@@ -475,9 +475,7 @@ def test_full_admitted_pair_passes_feeder_contract(
             for path in digest.out_dir.iterdir()
             if path.is_file()
         }
-        comparison = compare_admitted_digests(
-            prey_digest, maw_digest, admitted_maw_owner="acme"
-        )
+        comparison = compare_admitted_digests(prey_digest, maw_digest, admitted_maw_owner="acme")
         assert comparison.verdict["admitted_maw_owner"] == "acme"
         assert comparison.prey.sha == prey_oid
         assert comparison.maw.sha == maw_oid
