@@ -191,12 +191,15 @@ def compare_admitted_digests(
     maw_result: DigestResult,
     *,
     options: CompareOptions | None = None,
+    admitted_maw_owner: str | None = None,
 ) -> CompareResult:
     """Compare original full-profile admitted results, without live roots or meal writes.
 
     The caller owns both live admitted snapshot scopes and distinct private digest
     directories, and must verify snapshot admission and final publication separately.
     Policy and scoring options must already be bound to the admitted maw.
+    Any admitted_maw_owner must come from the caller's verified repository binding,
+    not a digest URL or a mutable worktree origin. Unknown ownership stays unknown.
     """
     opts = options or CompareOptions()
     if opts.allow_partial:
@@ -215,6 +218,8 @@ def compare_admitted_digests(
         prey_dir=prey_result.out_dir,
         maw_dir=maw_result.out_dir,
         opts=opts,
+        strict_admitted=True,
+        admitted_maw_owner=admitted_maw_owner,
     )
 
 
@@ -228,6 +233,8 @@ def _compare_loaded_sides(
     prey_root: Path | None = None,
     maw_root: Path | None = None,
     prey_objects: Path | None = None,
+    strict_admitted: bool = False,
+    admitted_maw_owner: str | None = None,
 ) -> CompareResult:
     """Compare already loaded sides; the caller owns loading and integrity checks."""
     maw_spdx = opts.maw_license or maw.spdx
@@ -235,7 +242,13 @@ def _compare_loaded_sides(
     relationship = Relationship(opts.relationship)
     if opts.maw_config is not None:
         remote = Slug.parse(prey.url) if prey.url else None
-        relationship = relationship_for(remote, opts.maw_config, repository=repository)
+        relationship = relationship_for(
+            remote,
+            opts.maw_config,
+            repository=repository,
+            maw_owner=admitted_maw_owner if strict_admitted else None,
+            infer_maw_owner=not strict_admitted,
+        )
     elif relationship is Relationship.OWN and (
         repository.get("fork") is not False
         or prey.trait("is_fork") is True
@@ -244,6 +257,8 @@ def _compare_loaded_sides(
         relationship = Relationship.FOREIGN
     verdict = decide(prey.spdx, maw_spdx, relationship=relationship).to_dict()
     verdict["relationship"] = relationship.value
+    if strict_admitted:
+        verdict["admitted_maw_owner"] = admitted_maw_owner
     review = review_reasons(prey.license)
     if review:
         verdict["human_review"] = True
