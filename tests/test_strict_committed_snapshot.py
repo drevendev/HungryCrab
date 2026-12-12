@@ -208,6 +208,19 @@ def test_admitted_digest_private_output(tmp_path: Path, monkeypatch: pytest.Monk
         assert first.manifest["admission_coverage"]["unexplained"] == 0
         assert first.manifest_path.is_file()
         assert second.manifest_path.is_file()
+
+        # An omitted producer is empty, but an unreceipted member is not evidence.
+        assert first.admitted_json_sha256 is not None
+        assert "traits.json" not in first.admitted_json_sha256
+        traits_path = first.out_dir / "traits.json"
+        assert not traits_path.exists()
+        assert Side.load_admitted(first).traits == {}
+        traits_path.write_text('{"traits": {"has_precommit": true}}', encoding="utf-8")
+        with pytest.raises(CrabError, match=r"unexpected admitted JSON member: traits\.json"):
+            Side.load_admitted(first)
+        traits_path.unlink()
+        assert Side.load_admitted(first).traits == {}
+        assert Side.load_admitted(second).traits == {}
         before = first.manifest_path.read_bytes()
         with pytest.raises(UsageError, match="must not already exist"):
             run_admitted_digest(admitted, DigestOptions(out=first.out_dir), label="pinned")
