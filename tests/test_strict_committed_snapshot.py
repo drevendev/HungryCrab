@@ -434,10 +434,10 @@ def test_full_admitted_pair_passes_feeder_contract(
             assert not digest_integrity_errors(digest.out_dir, manifest)
             traits_path.write_bytes(substituted_traits)
             assert not digest_integrity_errors(digest.out_dir, manifest)
-            with pytest.raises(CrabError, match="JSON byte identity mismatch: traits.json"):
+            with pytest.raises(CrabError, match=r"JSON byte identity mismatch: traits\.json"):
                 Side.load_admitted(digest)
             traits_path.unlink()
-            with pytest.raises(CrabError, match="traits.json is unavailable"):
+            with pytest.raises(CrabError, match=r"traits\.json is unavailable"):
                 Side.load_admitted(digest)
             traits_path.write_bytes(original_traits)
             assert Side.load_admitted(digest).traits == json.loads(original_traits)["traits"]
