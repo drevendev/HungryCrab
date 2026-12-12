@@ -28,6 +28,7 @@ from ..licensing.origin import ContentOrigin
 from ..licensing.policy import apply_maw_policy, nutrient_material
 from ..maw import MawConfig, maw_slug, relationship_for
 from ..memory import learn
+from ..miners import ALL_MINERS
 from ..nutrients import Candidate
 from ..typeutil import as_dict, as_list
 from .candidates import Side, build_candidates
@@ -156,6 +157,63 @@ def compare_digests(
         prey_root=prey_root,
         maw_root=maw_root,
         prey_objects=prey_objects,
+        opts=opts,
+    )
+
+
+def _require_full_admitted_producers(result: DigestResult) -> None:
+    """A full-profile comparison cannot treat an omitted producer as an empty fact."""
+    records = result.manifest.get("miners")
+    if result.cached or not isinstance(records, list) or len(records) != len(ALL_MINERS):
+        raise CrabError("strict Compare requires the complete admitted producer set")
+    expected_json: set[str] = set()
+    for miner, record in zip(ALL_MINERS, records, strict=True):
+        if not isinstance(record, dict) or record.get("name") != miner.name:
+            raise CrabError("strict Compare requires the complete admitted producer set")
+        if record.get("ok") is not True or record.get("status") != "ok":
+            raise CrabError(f"strict Compare refuses incomplete producer: {miner.name}")
+        if miner.json_file:
+            files = record.get("files")
+            if not isinstance(files, list) or miner.json_file not in files:
+                raise CrabError(f"strict Compare lacks producer artifact: {miner.name}")
+            if miner.json_file != "inventory.json":
+                expected_json.add(miner.json_file)
+    if (
+        result.admitted_inventory_sha256 is None
+        or result.admitted_json_sha256 is None
+        or set(result.admitted_json_sha256) != expected_json
+    ):
+        raise CrabError("strict Compare lacks the complete admitted JSON receipts")
+
+
+def compare_admitted_digests(
+    prey_result: DigestResult,
+    maw_result: DigestResult,
+    *,
+    options: CompareOptions | None = None,
+) -> CompareResult:
+    """Compare original full-profile admitted results, without live roots or meal writes.
+
+    The caller owns both live admitted snapshot scopes and distinct private digest
+    directories, and must verify snapshot admission and final publication separately.
+    Policy and scoring options must already be bound to the admitted maw.
+    """
+    opts = options or CompareOptions()
+    if opts.allow_partial:
+        raise UsageError("strict Compare does not accept partial digests")
+    if opts.top < 1:
+        raise UsageError("--top must be positive", hint="pass --top N with N >= 1")
+    if prey_result.out_dir.resolve() == maw_result.out_dir.resolve():
+        raise CrabError("strict Compare requires distinct private digest directories")
+    _require_full_admitted_producers(prey_result)
+    _require_full_admitted_producers(maw_result)
+    prey = Side.load_admitted(prey_result)
+    maw = Side.load_admitted(maw_result)
+    return _compare_loaded_sides(
+        prey,
+        maw,
+        prey_dir=prey_result.out_dir,
+        maw_dir=maw_result.out_dir,
         opts=opts,
     )
 

@@ -4,12 +4,14 @@ from __future__ import annotations
 
 import hashlib
 import json
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
 
 from hungry_crab import digest as digest_module
+from hungry_crab.compare import CompareOptions, compare_admitted_digests
 from hungry_crab.compare import candidates as candidates_module
 from hungry_crab.compare.candidates import Side
 from hungry_crab.digest import (
@@ -221,6 +223,8 @@ def test_admitted_digest_private_output(tmp_path: Path, monkeypatch: pytest.Monk
         traits_path.unlink()
         assert Side.load_admitted(first).traits == {}
         assert Side.load_admitted(second).traits == {}
+        with pytest.raises(CrabError, match="complete admitted producer set"):
+            compare_admitted_digests(first, second)
         before = first.manifest_path.read_bytes()
         with pytest.raises(UsageError, match="must not already exist"):
             run_admitted_digest(admitted, DigestOptions(out=first.out_dir), label="pinned")
@@ -464,3 +468,46 @@ def test_full_admitted_pair_passes_feeder_contract(
             _check_digest(prey_digest.out_dir, allow_loss=True, admitted_snapshot=maw)
         with pytest.raises(CrabError, match="lacks a trusted admitted input"):
             _check_digest(maw_digest.out_dir, allow_loss=True)
+
+        before = {
+            path: path.read_bytes()
+            for digest in (prey_digest, maw_digest)
+            for path in digest.out_dir.iterdir()
+            if path.is_file()
+        }
+        comparison = compare_admitted_digests(prey_digest, maw_digest)
+        assert comparison.prey.sha == prey_oid
+        assert comparison.maw.sha == maw_oid
+        assert comparison.prey.root is None and comparison.maw.root is None
+        assert comparison.menu["prey"]["root"] is None
+        assert comparison.menu["prey"]["objects"] is None
+        assert comparison.menu["maw"]["root"] is None
+        assert comparison.meal_dir is None
+        assert comparison.prey_dir == prey_digest.out_dir
+        assert comparison.maw_dir == maw_digest.out_dir
+
+        with pytest.raises(UsageError, match="does not accept partial digests"):
+            compare_admitted_digests(
+                prey_digest, maw_digest, options=CompareOptions(allow_partial=True)
+            )
+        with pytest.raises(CrabError, match="distinct private digest directories"):
+            compare_admitted_digests(prey_digest, prey_digest)
+        for status in ("failed", "blocked"):
+            records = [
+                {**record, "status": status, "ok": False} if record["name"] == "traits" else record
+                for record in prey_digest.manifest["miners"]
+            ]
+            incomplete = replace(prey_digest, manifest={**prey_digest.manifest, "miners": records})
+            with pytest.raises(CrabError, match="incomplete producer: traits"):
+                compare_admitted_digests(incomplete, maw_digest)
+        missing_receipt = replace(maw_digest, admitted_json_sha256={})
+        with pytest.raises(CrabError, match="complete admitted JSON receipts"):
+            compare_admitted_digests(prey_digest, missing_receipt)
+
+        traits_path = maw_digest.out_dir / "traits.json"
+        original_traits = traits_path.read_bytes()
+        traits_path.write_bytes(original_traits.replace(b'"traits"', b'"fraits"', 1))
+        with pytest.raises(CrabError, match=r"JSON byte identity mismatch: traits\.json"):
+            compare_admitted_digests(prey_digest, maw_digest)
+        traits_path.write_bytes(original_traits)
+        assert {path: path.read_bytes() for path in before} == before
