@@ -229,3 +229,83 @@ def test_reader_receives_remaining_byte_budget() -> None:
     )
     assert captures == [(root, total), (child, 2 * child_size), (child, child_size)]
     assert inventory.tree_bytes == total
+
+
+@pytest.mark.parametrize(
+    ("name", "mode", "expected_error"),
+    [
+        (b".crab.yml", b"100644", None),
+        (b"other.yml", b"100644", None),
+        (b".CRAB.YML", b"100644", "case alias"),
+        (b".crab.yml", b"40000", "not a regular file"),
+        (b".CRAB.YML", b"40000", "case alias"),
+    ],
+)
+def test_resolve_control_file_from_raw_tree(
+    name: bytes, mode: bytes, expected_error: str | None
+) -> None:
+    empty = _oid(b"")
+    payload = _entry(mode, name, empty if mode == b"40000" else "1" * 40)
+    root = _oid(payload)
+    objects = {root: payload, empty: b""}
+
+    def reader(oid: str, limit: int, timeout: float) -> tuple[str, bytes]:
+        return "tree", objects[oid]
+
+    inventory = expand_tree(
+        root,
+        reader,
+        max_entries=2,
+        max_depth=2,
+        max_tree_reads=2,
+        max_tree_bytes=1024,
+        timeout_seconds=10,
+    )
+    if expected_error is not None:
+        with pytest.raises(CrabError, match=expected_error):
+            inventory.resolve_control_file(".crab.yml")
+    elif name == b".crab.yml":
+        assert inventory.resolve_control_file(".crab.yml") == inventory.files[0]
+    else:
+        assert inventory.resolve_control_file(".crab.yml") is None
+
+
+@pytest.mark.parametrize(
+    ("parent", "mode", "child_name", "expected_error"),
+    [
+        (b".crab", b"40000", b"ledger.json", None),
+        (b".crab", b"40000", b"other.json", None),
+        (b".crab", b"40000", b"LEDGER.JSON", "case alias"),
+        (b".CRAB", b"40000", b"ledger.json", "case alias"),
+        (b".crab", b"100644", b"ledger.json", "wrong-kind parent"),
+        (b"other", b"40000", b"ledger.json", None),
+    ],
+)
+def test_resolve_nested_control_file(
+    parent: bytes, mode: bytes, child_name: bytes, expected_error: str | None
+) -> None:
+    child = _entry(b"100644", child_name, "1" * 40)
+    child_oid = _oid(child)
+    payload = _entry(mode, parent, child_oid)
+    root = _oid(payload)
+    objects = {root: payload, child_oid: child}
+
+    def reader(oid: str, limit: int, timeout: float) -> tuple[str, bytes]:
+        return "tree", objects[oid]
+
+    inventory = expand_tree(
+        root,
+        reader,
+        max_entries=2,
+        max_depth=2,
+        max_tree_reads=2,
+        max_tree_bytes=1024,
+        timeout_seconds=10,
+    )
+    if expected_error is not None:
+        with pytest.raises(CrabError, match=expected_error):
+            inventory.resolve_control_file(".crab/ledger.json")
+    elif parent == b".crab" and child_name == b"ledger.json":
+        assert inventory.resolve_control_file(".crab/ledger.json") == inventory.files[0]
+    else:
+        assert inventory.resolve_control_file(".crab/ledger.json") is None
