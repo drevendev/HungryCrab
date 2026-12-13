@@ -267,7 +267,7 @@ def test_control_ledger_preserves_legacy_decisions_without_backing_path(tmp_path
     ],
 )
 def test_control_ledger_invalid_bytes_have_safe_diagnostic(raw: bytes) -> None:
-    with pytest.raises(CrabError, match="^LEDGER_CONTROL_INVALID$") as exc:
+    with pytest.raises(CrabError, match=r"^LEDGER_CONTROL_INVALID$") as exc:
         Ledger.from_control_bytes(raw, maw="logical-maw")
     assert exc.value.hint is None
     assert exc.value.__cause__ is None
