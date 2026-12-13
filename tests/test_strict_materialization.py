@@ -217,3 +217,40 @@ def test_filesystem_failure_cleans_partial_snapshot(
         pytest.fail("incomplete snapshot was exposed")
     assert writes >= 1
     assert not list(tmp_path.iterdir())
+
+
+def test_read_control_file_uses_admitted_identity(tmp_path: Path) -> None:
+    root, objects, _ = _fixture()
+
+    def reader(oid: str, limit: int, timeout: float) -> tuple[str, bytes]:
+        return objects[oid]
+
+    with stage_snapshot(
+        root,
+        reader,
+        parent=tmp_path,
+        max_entries=6,
+        max_depth=2,
+        max_tree_reads=4,
+        max_tree_bytes=1024,
+        max_file_bytes=6,
+        timeout_seconds=10,
+    ) as snapshot:
+        assert snapshot.read_control_file("a/file", max_bytes=3) == b"abc"
+        assert snapshot.read_control_file("zero", max_bytes=1) == b""
+        (snapshot.root / "unadmitted").write_bytes(b"not committed")
+        assert snapshot.read_control_file("unadmitted", max_bytes=100) is None
+        with pytest.raises(CrabError, match="case alias"):
+            snapshot.read_control_file("A/file", max_bytes=3)
+        with pytest.raises(CrabError, match="not a regular file"):
+            snapshot.read_control_file("empty", max_bytes=3)
+        with pytest.raises(CrabError, match="byte limit"):
+            snapshot.read_control_file("a/file", max_bytes=2)
+        with pytest.raises(ValueError, match="positive integer"):
+            snapshot.read_control_file("a/file", max_bytes=0)
+        (snapshot.root / "a/file").write_bytes(b"xyz")
+        with pytest.raises(CrabError, match="identity mismatch"):
+            snapshot.read_control_file("a/file", max_bytes=3)
+        (snapshot.root / "a/file").unlink()
+        with pytest.raises(CrabError, match="not a regular file"):
+            snapshot.read_control_file("a/file", max_bytes=3)
