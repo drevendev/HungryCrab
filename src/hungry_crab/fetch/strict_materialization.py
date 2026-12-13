@@ -27,6 +27,40 @@ class StrictSnapshot:
     inventory: TreeInventory
     file_bytes: int
 
+    def read_control_file(self, expected_path: str, *, max_bytes: int) -> bytes | None:
+        """Read a fixed admitted control file, verifying the bytes consumed by its caller.
+
+        This operates only inside the private, caller-owned staging scope. Absence
+        is determined by the inventory, never by a host filesystem lookup.
+        """
+        if type(max_bytes) is not int or max_bytes <= 0:
+            raise ValueError("strict control file byte limit must be a positive integer")
+        entry = self.inventory.resolve_control_file(expected_path)
+        if entry is None:
+            return None
+        path = self.root
+        try:
+            if path.is_symlink() or not path.is_dir():
+                raise CrabError("strict control file staging root is not a real directory")
+            parts = entry.path.split("/")
+            for part in parts[:-1]:
+                path = path / part
+                if path.is_symlink() or not path.is_dir():
+                    raise CrabError("strict control file staging parent is not a real directory")
+            path = path / parts[-1]
+            if path.is_symlink() or not path.is_file():
+                raise CrabError("strict control file staging entry is not a regular file")
+            with path.open("rb") as stream:
+                payload = stream.read(max_bytes + 1)
+        except OSError:
+            raise CrabError("strict control file cannot be read from its staging root") from None
+        if len(payload) > max_bytes:
+            raise CrabError("strict control file exceeds its byte limit")
+        verify_object_identity(
+            payload, expected_oid=entry.oid, expected_kind="blob", actual_kind="blob"
+        )
+        return payload
+
 
 @contextmanager
 def stage_snapshot(
