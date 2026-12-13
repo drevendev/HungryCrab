@@ -28,6 +28,37 @@ class TreeInventory:
     tree_reads: int
     tree_bytes: int
 
+    def resolve_control_file(self, expected_path: str) -> StrictTreeEntry | None:
+        """Resolve a fixed control path from the admitted inventory, not the host filesystem.
+
+        A missing entry is distinct from a case alias or wrong-kind entry,
+        including an empty directory or a regular file blocking a parent path.
+        The caller supplies the canonical, portable repository-relative path.
+        """
+        parts = expected_path.split("/")
+        if any(part in ("", ".", "..") for part in parts) or "\\" in expected_path:
+            raise ValueError("strict control path must be repository-relative and canonical")
+        files = {entry.path.lower(): entry for entry in self.files}
+        directories = {path.lower(): path for path in self.directories}
+        for depth in range(1, len(parts) + 1):
+            prefix = "/".join(parts[:depth])
+            leaf = depth == len(parts)
+            entry = files.get(prefix.lower())
+            directory = directories.get(prefix.lower())
+            if entry is not None:
+                if entry.path != prefix:
+                    raise CrabError("strict control path has a case alias")
+                if not leaf:
+                    raise CrabError("strict control path has a wrong-kind parent")
+                return entry
+            if directory is None:
+                return None
+            if directory != prefix:
+                raise CrabError("strict control path has a case alias")
+            if leaf:
+                raise CrabError("strict control path is not a regular file")
+        return None
+
 
 def expand_tree(
     root_oid: str,
