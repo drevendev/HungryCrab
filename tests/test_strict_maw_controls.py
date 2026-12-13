@@ -41,9 +41,7 @@ def _snapshot(
     )
 
 
-def test_repo_controls_use_admitted_bytes(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_repo_controls_use_admitted_bytes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     snapshot = _snapshot(
         tmp_path / "stage",
         {
@@ -106,7 +104,13 @@ def test_non_repo_modes_do_not_parse_ledger(tmp_path: Path, mode: str) -> None:
 
 @pytest.mark.parametrize(
     "policy",
-    [b"mode: private-canary", b"private-canary: [", b"null", b"\xff", b"ledger: repo\nledger: none"],
+    [
+        b"mode: private-canary",
+        b"private-canary: [",
+        b"null",
+        b"\xff",
+        b"ledger: repo\nledger: none",
+    ],
 )
 def test_invalid_policy_is_sanitized(tmp_path: Path, policy: bytes) -> None:
     snapshot = _snapshot(tmp_path / "stage", {".crab.yml": policy})
@@ -118,9 +122,7 @@ def test_invalid_policy_is_sanitized(tmp_path: Path, policy: bytes) -> None:
 @pytest.mark.parametrize("policy", [b"", b"# comment only\n"])
 def test_present_empty_policy_uses_ordinary_defaults(tmp_path: Path, policy: bytes) -> None:
     snapshot = _snapshot(tmp_path / "stage", {".crab.yml": policy})
-    config, ledger = load_strict_maw_controls(
-        snapshot, maw_label="logical", max_ledger_bytes=1024
-    )
+    config, ledger = load_strict_maw_controls(snapshot, maw_label="logical", max_ledger_bytes=1024)
     assert config.exists
     assert config.ledger == "repo"
     assert ledger.maw == "logical"
