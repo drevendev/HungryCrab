@@ -262,7 +262,7 @@ def test_control_ledger_preserves_legacy_decisions_without_backing_path(tmp_path
         b'{"entries": [{"id": "x", "score": 1e999}]}',
         b'{"meals": [{"candidates": 1e999}]}',
         b"",
-        b"\\xff",
+        b"\xff",
         b"[]",
     ],
 )
