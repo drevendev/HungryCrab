@@ -24,7 +24,7 @@ def _snapshot(
     parents = set(directories)
     for name, payload in files.items():
         relative = Path(name)
-        parents.update(part.as_posix() for part in relative.parents if part != Path("."))
+        parents.update(part.as_posix() for part in relative.parents if part != Path())
         path = root / relative
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(payload)
@@ -91,7 +91,7 @@ def test_non_repo_modes_do_not_parse_ledger(tmp_path: Path, mode: str) -> None:
         },
     )
     if mode == "cache":
-        with pytest.raises(CrabError, match="^LEDGER_MODE_NOT_ADMITTED$"):
+        with pytest.raises(CrabError, match=r"^LEDGER_MODE_NOT_ADMITTED$"):
             load_strict_maw_controls(snapshot, maw_label="logical", max_ledger_bytes=1024)
     else:
         config, ledger = load_strict_maw_controls(
@@ -114,7 +114,7 @@ def test_non_repo_modes_do_not_parse_ledger(tmp_path: Path, mode: str) -> None:
 )
 def test_invalid_policy_is_sanitized(tmp_path: Path, policy: bytes) -> None:
     snapshot = _snapshot(tmp_path / "stage", {".crab.yml": policy})
-    with pytest.raises(CrabError, match="^MAW_CONTROL_INVALID$") as exc:
+    with pytest.raises(CrabError, match=r"^MAW_CONTROL_INVALID$") as exc:
         load_strict_maw_controls(snapshot, maw_label="logical", max_ledger_bytes=1024)
     assert exc.value.__context__ is None
 
@@ -131,7 +131,7 @@ def test_present_empty_policy_uses_ordinary_defaults(tmp_path: Path, policy: byt
 @pytest.mark.parametrize("raw", [b"", b'{"schema":"private-canary"}'])
 def test_invalid_repo_ledger_is_not_absent(tmp_path: Path, raw: bytes) -> None:
     snapshot = _snapshot(tmp_path / "stage", {".crab/ledger.json": raw})
-    with pytest.raises(CrabError, match="^LEDGER_CONTROL_INVALID$"):
+    with pytest.raises(CrabError, match=r"^LEDGER_CONTROL_INVALID$"):
         load_strict_maw_controls(snapshot, maw_label="logical", max_ledger_bytes=1024)
 
 
