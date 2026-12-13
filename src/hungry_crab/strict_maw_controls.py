@@ -29,7 +29,15 @@ def _load_policy(snapshot: StrictSnapshot) -> MawConfig:
             data = {}
         if isinstance(data, dict):
             return MawConfig.from_data(snapshot.root, data)
-    except (CrabError, yaml.YAMLError, ValueError, TypeError, KeyError, OverflowError, RecursionError):
+    except (
+        CrabError,
+        yaml.YAMLError,
+        ValueError,
+        TypeError,
+        KeyError,
+        OverflowError,
+        RecursionError,
+    ):
         # The ordinary validator may quote a private key, value, or stage path.
         pass
     raise CrabError("MAW_CONTROL_INVALID")
