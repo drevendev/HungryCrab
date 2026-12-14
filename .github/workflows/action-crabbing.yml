@@ -1,0 +1,73 @@
+name: Action Crabbing
+run-name: Meal ${{ inputs.fingerprint }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      order:
+        description: Fixed-pair order JSON from the eat skill
+        required: true
+        type: string
+      fingerprint:
+        description: SHA-256 of the canonical order
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  meal:
+    name: Produce
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    outputs:
+      file: ${{ steps.produce.outputs.sha }}
+      bytes: ${{ steps.produce.outputs.bytes }}
+      artifact: ${{ steps.upload.outputs.artifact-id }}
+      digest: ${{ steps.upload.outputs.artifact-digest }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          python-version: "3.13"
+          enable-cache: false
+      - run: uv sync --locked --no-dev
+      - name: Reserve the acquisition filesystem
+        id: volume
+        run: .venv/bin/python scripts/acquisition_volume.py prepare 1073741824
+      - name: Compare committed snapshots
+        id: produce
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CRAB_VOLUME: ${{ steps.volume.outputs.volume }}
+          CRAB_ORDER: ${{ inputs.order }}
+          CRAB_FINGERPRINT: ${{ inputs.fingerprint }}
+          CRAB_WORKFLOW_SHA: ${{ github.workflow_sha }}
+        run: .venv/bin/python -I -m hungry_crab.action_producer
+      - name: Remove the private volume
+        if: always() && steps.volume.outputs.root != ''
+        env:
+          CRAB_QUOTA_ROOT: ${{ steps.volume.outputs.root }}
+        run: .venv/bin/python scripts/acquisition_volume.py cleanup
+      - name: Upload the single inert result
+        id: upload
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: meal
+          path: ${{ runner.temp }}/meal.json
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+
+  receipt:
+    # Provider-visible output of this attempt's only uploader, outside the ZIP.
+    needs: meal
+    name: Receipt ${{ needs.meal.outputs.artifact }} ${{ needs.meal.outputs.digest }} ${{ needs.meal.outputs.file }} ${{ needs.meal.outputs.bytes }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    permissions: {}
+    steps:
+      - run: echo "Review only. Transfer and publication remain held."

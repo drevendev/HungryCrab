@@ -1235,6 +1235,7 @@ def run_admitted_digest(
     *,
     label: str,
     url: str | None = None,
+    repository: dict[str, Any] | None = None,
     log: Callable[[str], None] = _noop,
 ) -> DigestResult:
     """Mine one live admitted snapshot into a fresh caller-owned private directory.
@@ -1250,6 +1251,8 @@ def run_admitted_digest(
         raise UsageError("admitted digest does not accept a live wiki input")
 
     ctx = MineContext.from_committed_snapshot(snapshot, label=label, url=url)
+    if repository is not None:
+        ctx.api["repo"] = _repository_provenance(repository)
     ctx.depth = options.depth
     ctx.maw_license = options.maw_license
     ctx.now = options.now or datetime.now(UTC)
