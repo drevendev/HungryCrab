@@ -1,0 +1,45 @@
+name: Check Action Crabbing receipt
+on:
+  workflow_dispatch:
+    inputs:
+      order:
+        description: Original public order JSON
+        required: true
+        type: string
+      fingerprint:
+        description: Independently retained order hash
+        required: true
+        type: string
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  verify:
+    name: Verify on ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 5
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            skills/eat/scripts
+            src/hungry_crab
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          python-version: "3.11"
+          enable-cache: false
+      - name: Read back verified evidence in an isolated standard library environment
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ORDER: ${{ inputs.order }}
+          HASH: ${{ inputs.fingerprint }}
+        run: |
+          uv run --no-project --python 3.11 python -I -S -c "import os, pathlib; pathlib.Path('order.json').write_bytes(os.environ['ORDER'].encode())"
+          uv run --no-project --python 3.11 python -I -S skills/eat/scripts/action_crab.py --order order.json --out verified.json resume --ref "$GITHUB_REF_NAME" --revision "$GITHUB_SHA" --fingerprint "$HASH"

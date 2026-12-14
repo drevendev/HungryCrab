@@ -12,6 +12,7 @@ from typing import Any
 import pytest
 from test_strict_maw_controls import _snapshot
 
+from hungry_crab import action_transport
 from hungry_crab.action_evidence import evidence
 from hungry_crab.action_order import WORKFLOW, Order, digest, encode, parse_order
 from hungry_crab.action_producer import compare_pair
@@ -111,7 +112,7 @@ def _records(order: Order) -> tuple[dict[str, Any], dict[str, Any], dict[str, An
                 "publication": False,
                 "continuations": 0,
             },
-            "coverage": dict.fromkeys(("prey", "maw"), {"complete": True, "unexplained": 0}),
+            "coverage": {key: {"complete": True, "unexplained": 0} for key in ("prey", "maw")},
             "pages": {"gap": ["Gap"], "menu": ["Empty"]},
             "candidates": [],
         }
@@ -180,3 +181,37 @@ def test_transport_identity_and_inert_payload() -> None:
     jobs["jobs"][1]["name"] = "Receipt"
     with pytest.raises(CrabError):
         receipt(order, run, jobs, artifact)
+
+
+def test_duplicate_after_successful_post(monkeypatch: pytest.MonkeyPatch) -> None:
+    order = _order()
+    run, jobs, artifact, raw = _records(order)
+    records = {
+        "42": run,
+        "jobs": jobs,
+        "artifacts": {"total_count": 1, "artifacts": [artifact]},
+    }
+
+    def provider(path: str) -> dict[str, Any]:
+        if "workflow_dispatch" in path:
+            return {"total_count": 2, "workflow_runs": [run, {**run, "id": 43}]}
+        return records[path.split("/")[-1]]
+
+    monkeypatch.setattr(action_transport, "record", provider)
+    monkeypatch.setattr(action_transport, "api", lambda path: raw)
+    with pytest.raises(CrabError, match="duplicate dispatch"):
+        action_transport.receive(order, 42)
+
+
+def test_private_order_never_dispatched(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    order = _order()
+
+    def provider(path: str) -> dict[str, Any]:
+        if "/git/ref/" in path:
+            return {"object": {"type": "commit", "sha": order.revision}}
+        return {"full_name": "org/prey", "private": True}
+
+    monkeypatch.setattr(action_transport, "record", provider)
+    with pytest.raises(CrabError, match="public"):
+        action_transport.dispatch(order, tmp_path / "receipt")
+    assert not list(tmp_path.iterdir())

@@ -5,7 +5,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "src"))
 
-from hungry_crab.action_transport import main  # noqa: E402
+from hungry_crab.action_transport import main
 
 if __name__ == "__main__":
     main()

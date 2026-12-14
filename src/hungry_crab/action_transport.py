@@ -157,9 +157,12 @@ def locate(order: Order) -> int:
     path = f"repos/{order.producer}/actions/workflows/action-crabbing.yml/runs"
     for _ in range(6):
         order.check_time()
-        runs = record(f"{path}?event=workflow_dispatch&per_page=50")["workflow_runs"]
+        since = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(order.created - 120))
+        listing = record(f"{path}?event=workflow_dispatch&created=%3E%3D{since}&per_page=100")
+        runs = listing["workflow_runs"]
+        require(listing["total_count"] == len(runs), "incomplete dispatch inventory")
         matches = [r for r in runs if r["display_title"] == f"Meal {order.fingerprint}"]
-        require(len(matches) <= 1, "duplicate dispatch")
+        require(len(matches) <= 1, f"duplicate dispatch {[int(r['id']) for r in matches]}")
         if matches:
             return int(matches[0]["id"])
         time.sleep(5)
@@ -185,6 +188,7 @@ def receive(order: Order, run_id: int) -> dict[str, Any]:
     raw = api(f"{base}/artifacts/{artifact['id']}/zip")
     result = admit(order, run_id, artifact, member, raw)
     require(record(path)["run_attempt"] == 1, "rerun during download")
+    require(locate(order) == run_id, "dispatch identity changed")
     order.check_time()
     return {
         "result": result,
