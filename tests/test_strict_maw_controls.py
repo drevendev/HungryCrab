@@ -110,6 +110,9 @@ def test_non_repo_modes_do_not_parse_ledger(tmp_path: Path, mode: str) -> None:
         b"null",
         b"\xff",
         b"ledger: repo\nledger: none",
+        b"license: !!int ''",
+        b"license: !!float ''",
+        b"license: !!timestamp 'not-a-date'",
     ],
 )
 def test_invalid_policy_is_sanitized(tmp_path: Path, policy: bytes) -> None:
@@ -117,6 +120,18 @@ def test_invalid_policy_is_sanitized(tmp_path: Path, policy: bytes) -> None:
     with pytest.raises(CrabError, match=r"^MAW_CONTROL_INVALID$") as exc:
         load_strict_maw_controls(snapshot, maw_label="logical", max_ledger_bytes=1024)
     assert exc.value.__context__ is None
+    assert exc.value.__cause__ is None
+
+
+def test_valid_tagged_policy_uses_admitted_bytes(tmp_path: Path) -> None:
+    snapshot = _snapshot(
+        tmp_path / "stage", {".crab.yml": b"license: !!str MIT\nledger: none\n"}
+    )
+    config, ledger = load_strict_maw_controls(snapshot, maw_label="logical", max_ledger_bytes=1024)
+    assert config.license == "MIT"
+    assert config.ledger == "none"
+    assert not ledger.entries
+    assert ledger.path is None
 
 
 @pytest.mark.parametrize("policy", [b"", b"# comment only\n"])
