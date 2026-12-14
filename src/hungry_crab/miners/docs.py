@@ -61,7 +61,20 @@ COMMUNITY_FILES: dict[str, str] = {
 }
 README_SECTIONS: dict[str, tuple[str, ...]] = {
     "install": ("install", "installation", "getting started", "setup", "quick start", "quickstart"),
-    "usage": ("usage", "how to use", "examples", "example", "api", "reference"),
+    "usage": (
+        "usage",
+        "how to use",
+        "examples",
+        "example",
+        "api",
+        "reference",
+        "try your own",
+        "quick start",
+        "quickstart",
+        "getting started",
+        "start here",
+        "first run",
+    ),
     "configuration": ("configuration", "config", "options", "settings"),
     "development": ("development", "developing", "building", "build", "hacking"),
     "testing": ("testing", "tests", "running tests"),
@@ -151,7 +164,9 @@ class DocsMiner:
         community: dict[str, str] = {}
         for info in files:
             if info.depth > 1 or (
-                info.depth == 1 and not info.path.startswith((".github/", "docs/"))
+                info.depth == 1
+                and not info.path.startswith((".github/", "docs/"))
+                and info.path.casefold() != "project/changelog.md"
             ):
                 continue
             stem = info.name.split(".")[0].upper()
@@ -167,6 +182,16 @@ class DocsMiner:
             if changelog_path
             else None
         )
+        if changelog is None:
+            fragments = sorted(
+                f.path
+                for f in files
+                if f.path.casefold().startswith(("changelog.d/", "project/changelog.d/"))
+                and f.name.split(".")[0].lower() not in ("readme", "index", "")
+                and f.name.lower().endswith((".md", ".rst", ".txt"))
+            )
+            if fragments:
+                changelog = {"path": fragments[0].rsplit("/", 1)[0], "format": "fragments"}
         if changelog is None:
             for marker, name in (
                 ("changelog.d", "towncrier"),

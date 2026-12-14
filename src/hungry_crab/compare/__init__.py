@@ -192,6 +192,7 @@ def compare_admitted_digests(
     *,
     options: CompareOptions | None = None,
     admitted_maw_owner: str | None = None,
+    review_leads: Callable[[Side, Side], list[Candidate]] | None = None,
 ) -> CompareResult:
     """Compare original full-profile admitted results, without live roots or meal writes.
 
@@ -220,6 +221,7 @@ def compare_admitted_digests(
         opts=opts,
         strict_admitted=True,
         admitted_maw_owner=admitted_maw_owner,
+        extra=review_leads(prey, maw) if review_leads else None,
     )
 
 
@@ -235,6 +237,7 @@ def _compare_loaded_sides(
     prey_objects: Path | None = None,
     strict_admitted: bool = False,
     admitted_maw_owner: str | None = None,
+    extra: list[Candidate] | None = None,
 ) -> CompareResult:
     """Compare already loaded sides; the caller owns loading and integrity checks."""
     maw_spdx = opts.maw_license or maw.spdx
@@ -279,6 +282,11 @@ def _compare_loaded_sides(
         candidates, facts = build_candidates(projected, maw)
     else:
         candidates = original_candidates
+    if extra:
+        # Additional admitted leads must pass the same rights, hunger and ledger
+        # checks as every ordinary card, including with a projected dependency set.
+        original_candidates = [*original_candidates, *extra]
+        candidates = [*candidates, *extra]
     facts["dependency_scope_exclusions"] = scope_hidden
     now = opts.now or datetime.now(UTC)
     inspected = candidates + [c for c in original_candidates if not any(c is p for p in candidates)]
@@ -329,7 +337,12 @@ def _compare_loaded_sides(
     candidates, hidden = apply_hunger(candidates, opts.hunger)
     visible_ids = {c.id for c in candidates}
     for candidate in original_candidates:
-        if candidate.category == "deps" and candidate.id not in visible_ids and scope_hidden:
+        if (
+            candidate.category == "deps"
+            and candidate.id not in visible_ids
+            and scope_hidden
+            and not any(item["id"] == candidate.id for item in hidden)
+        ):
             hidden.append(
                 {
                     "id": candidate.id,

@@ -11,18 +11,13 @@ import time
 import zipfile
 from pathlib import Path
 from typing import Any
-from urllib.parse import quote
 
+from .action_contract import require, validate_projection
 from .action_order import LIMITS, PRODUCER, WORKFLOW, Order, digest, encode, parse_order
 from .actions_request import PinnedPair, PinnedRepository
 from .artifact_zip import ExpectedMember, check_zip_members
 from .errors import CrabError
 from .fetch.bounded import run_bounded
-
-
-def require(condition: object, reason: str) -> None:
-    if not condition:
-        raise CrabError(f"Action Crabbing held: {reason}")
 
 
 def api(path: str, body: object = None) -> bytes:
@@ -114,7 +109,7 @@ def admit(
     if not isinstance(result, dict) or encode(result) != payload:
         raise CrabError("noncanonical result")
     require(
-        result["schema"] == "hungry-crab.action-result/1"
+        result["schema"] == "hungry-crab.action-result/2"
         and encode(result["order"]) == encode(order.wire())
         and result["run"] == run_id
         and result["attempt"] == 1
@@ -131,25 +126,7 @@ def admit(
     for name in ("menu", "gap"):
         pages = result["pages"][name]
         require(isinstance(pages, list) and pages and all(isinstance(p, str) for p in pages), name)
-    prey = order.pair.prey
-    prefix = f"https://github.com/{prey.repository}/blob/{prey.commit_sha}/"
-    links = list(result["rights"]["notices"])
-    for card in result["candidates"]:
-        require(card["transfer"] == "hold", "unsupported transfer")
-        require(card["source_status"] == "hold" or card["sources"], "missing evidence")
-        links.extend(card["sources"])
-    for link in links:
-        start, end = link["first"], link["last"]
-        path = link["path"]
-        require(
-            type(start) is int
-            and type(end) is int
-            and 1 <= start <= end
-            and re.fullmatch(r"[a-zA-Z0-9._ /-]+", path)
-            and not set(path.split("/")) & {"", ".", "..", ".git"}
-            and link["url"] == f"{prefix}{quote(path)}#L{start}-L{end}",
-            "source link mismatch",
-        )
+    validate_projection(order, result)
     return result
 
 
@@ -287,6 +264,7 @@ def main() -> None:
         review = receive(order, run_id)
         with args.out.open("xb") as handle:
             handle.write(encode(review))
+        print(f"Result SHA256 {review['receipt']['sha256']}")
         print(f"Verified {len(review['result']['candidates'])} candidates. Review only.")
     except CrabError as exc:
         raise SystemExit(str(exc)) from None

@@ -490,6 +490,28 @@ def uptake_kind(prey: Side, maw: Side, *, stack_bound: bool) -> str:
     return "same_stack" if prey.compatible_ecosystems & maw.compatible_ecosystems else "other_stack"
 
 
+def _lock_gap(prey: Side, maw: Side) -> bool:
+    """Only suggest locking in the ecosystem actually managed on each side."""
+    for lock in as_list(prey.deps.get("lockfiles")):
+        eco = str(as_dict(lock).get("ecosystem"))
+        policy = as_dict(as_dict(maw.deps.get("policies")).get(eco))
+        if eco not in maw.ecosystems or policy.get("lockfiles"):
+            continue
+        if eco != "python":
+            return True
+        if (
+            policy.get("runtime")
+            and policy.get("pinned_ratio") != 1
+            and not any(
+                as_dict(m).get("hash_pins")
+                for m in as_list(maw.deps.get("manifests"))
+                if as_dict(m).get("ecosystem") == eco
+            )
+        ):
+            return True
+    return False
+
+
 def trait_rule_candidates(prey: Side, maw: Side) -> list[Candidate]:
     out: list[Candidate] = []
     for rule in TRAIT_RULES:
@@ -506,6 +528,9 @@ def trait_rule_candidates(prey: Side, maw: Side) -> list[Candidate]:
         if any(not _truthy(maw.trait(name)) for name in rule.needs_maw):
             continue
         if rule.stack_bound and not (prey.compatible_ecosystems & maw.compatible_ecosystems):
+            continue
+        if rule.key == "tooling.lockfile" and not _lock_gap(prey, maw):
+            # A runtime inferred from standalone scripts is not a package manager.
             continue
         out.append(
             Candidate(
@@ -689,6 +714,10 @@ def readme_candidates(prey: Side, maw: Side) -> list[Candidate]:
         return []
     prey_sections = {str(s) for s in as_list(prey.trait("readme_sections"))}
     maw_sections = {str(s) for s in as_list(maw.trait("readme_sections"))}
+    if maw.trait("has_changelog"):
+        maw_sections.add("changelog")
+    if not maw.ecosystems:
+        prey_sections.discard("install")
     missing = sorted(prey_sections - maw_sections)
     out: list[Candidate] = []
     if len(missing) >= 2:
@@ -697,11 +726,11 @@ def readme_candidates(prey: Side, maw: Side) -> list[Candidate]:
                 category="hygiene",
                 origin=ContentOrigin.LICENSED.value,
                 key="hygiene.readme-sections",
-                title=f"README: add {', '.join(missing)} sections",
-                what=f"{prey.label}'s README covers {', '.join(sorted(prey_sections))}",
+                title=f"Check README headings for {', '.join(missing)}",
+                what="Check first-use routes. Heading differences alone do not establish a gap.",
                 prey_state=", ".join(sorted(prey_sections)),
                 maw_state=", ".join(sorted(maw_sections)) or "none",
-                serve_as="pr",
+                serve_as="idea",
                 effort="S",
                 risk="low",
                 value=0.5,

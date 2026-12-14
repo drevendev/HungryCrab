@@ -203,7 +203,12 @@ def parse_requirements(text: str, manifest: str) -> tuple[list[Package], dict[st
         if parsed:
             name, spec = parsed
             packages.append(Package(name, spec, kind, "python", manifest, python_pinned(spec)))
-    return packages, {"path": manifest, "ecosystem": "python", "kind": "requirements"}
+    info: dict[str, Any] = {"path": manifest, "ecosystem": "python", "kind": "requirements"}
+    if kind == "runtime" and re.search(
+        r"(?m)^[^#\n]*--(?:require-hashes\b|hash=sha256:[0-9a-fA-F]{64})", text
+    ):
+        info["hash_pins"] = True
+    return packages, info
 
 
 def _local(tag: str) -> str:

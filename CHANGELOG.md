@@ -7,6 +7,26 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.6.13] - 2026-12-14
+
+### Added
+
+- Review every visible Action Crabbing card in the invoking session. Verify the
+  ordered decisions offline against the original result and order. The new
+  version 2 result requires a matching plugin and producer.
+- Compare bounded Python, test and workflow observations at immutable locations
+  on both sides. Inspect shared CI signals, literal matrix facts and redacted
+  suppression counts, including on empty menus (#789–#792, #798–#800).
+
+### Changed
+
+- Exercise wheel and source installs with and without MCP in isolated homes.
+  Check packaged scoring rules and report per-case timings (#794).
+- Distinguish licence evidence failures and require review for unknown rights.
+  All Action transfers remain held (#795, #797).
+- Recognize alternate change logs and first-use headings. Check the receiving
+  dependency policy before suggesting a lockfile (#796, #801, #802).
+
 ## [0.6.12] - 2026-12-14
 
 ### Added
@@ -1471,7 +1491,8 @@ ledger, the Agent Skills and the Claude Code plugin).
 - CI on Ubuntu and Windows with Python 3.11 and 3.14: ruff, mypy, pytest and a self-digest
   smoke test.
 
-[Unreleased]: https://github.com/drevendev/HungryCrab/compare/v0.6.12...HEAD
+[Unreleased]: https://github.com/drevendev/HungryCrab/compare/v0.6.13...HEAD
+[0.6.13]: https://github.com/drevendev/HungryCrab/compare/v0.6.12...v0.6.13
 [0.6.12]: https://github.com/drevendev/HungryCrab/compare/v0.6.11...v0.6.12
 [0.6.11]: https://github.com/drevendev/HungryCrab/compare/v0.6.10...v0.6.11
 [0.6.10]: https://github.com/drevendev/HungryCrab/compare/v0.6.9...v0.6.10

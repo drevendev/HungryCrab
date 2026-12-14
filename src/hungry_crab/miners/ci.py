@@ -337,6 +337,38 @@ def _excluded_matrix_size(matrix: dict[Any, Any], base_size: int) -> int | None:
     )
 
 
+def _platforms(matrix: dict[Any, Any], size: int | None) -> list[list[str]] | None:
+    """Only enumerate bounded, literal OS/runtime pairs after supported exclusions."""
+    if size is None or size > 64 or "include" in matrix:
+        return None
+    runtimes = {"python", "python-version", "python_version", "node-version"}
+    keys = set(matrix) - {"os", "exclude"}
+    if "os" not in matrix or len(keys) != 1 or not keys <= runtimes:
+        return None
+    runtime = keys.pop()
+    systems, versions = matrix["os"], matrix[runtime]
+    if len(systems) * len(versions) > 64 or len(matrix.get("exclude", [])) > 64:
+        return None
+    if not all(
+        isinstance(s, str) and re.fullmatch(r"(ubuntu|windows|macos)(-(latest|[\d.]+)(-arm)?)?", s)
+        for s in systems
+    ):
+        return None
+    if not all(
+        isinstance(v, str) and re.fullmatch(r"(?:pypy-?)?\d{1,2}(?:\.\d{1,2}){0,2}t?", v)
+        for v in versions
+    ):
+        return None
+    rows = []
+    for system, version in product(systems, versions):
+        values = {"os": system, runtime: version}
+        if not any(
+            all(values[k] == v for k, v in row.items()) for row in matrix.get("exclude", [])
+        ):
+            rows.append([system, version])
+    return rows if len(rows) == size else None
+
+
 def _matrix(strategy: object, *, unambiguous: bool = True) -> dict[str, Any] | None:
     """Report exact cardinality only for a Cartesian or supported literal exclusion matrix.
 
@@ -689,16 +721,31 @@ def parse_workflow(
                             coverage_flags.add(name)
                     if any(found.group("shell") for found in _PIPE_TO_SHELL_RE.finditer(run)):
                         pipe_to_shell += 1
+            strategy = as_dict(job.get("strategy"))
+            dimensions = _matrix(
+                strategy, unambiguous=isinstance(job_id, str) and job_id in literal_matrix_jobs
+            )
             jobs.append(
                 {
                     "id": str(job_id),
                     "name": str(job.get("name")) if job.get("name") else None,
                     "runs_on": runs_on,
                     "needs": job.get("needs") if isinstance(job.get("needs"), list | str) else None,
-                    "matrix": _matrix(
-                        job.get("strategy"),
-                        unambiguous=isinstance(job_id, str) and job_id in literal_matrix_jobs,
-                    ),
+                    "matrix": dimensions,
+                    "platforms": _platforms(matrix_block, dimensions.get("size"))
+                    if dimensions
+                    else None,
+                    "test_steps": [
+                        n
+                        for n, step in enumerate(steps, 1)
+                        if isinstance(step, dict)
+                        and isinstance(step.get("run"), str)
+                        and re.search(
+                            r"(?m)^\s*(?:(?:uv run|poetry run|python -m)\s+)*"
+                            r"(?:pytest|unittest|tox|nox|npm test)\b",
+                            step["run"],
+                        )
+                    ],
                     "uses": job_uses if isinstance(job_uses, str) else None,
                     "steps": len(steps),
                     "step_uses": step_uses,

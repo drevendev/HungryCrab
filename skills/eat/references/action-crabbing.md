@@ -15,12 +15,12 @@ Choose new order and review files in a private directory outside the checkout.
 Run once with real values for the placeholders.
 
 ```text
-python -I SCRIPT --order ORDER --out REVIEW start --ref v0.6.12 --revision TOOL_SHA --prey OWNER/PREY PREY_SHA --maw OWNER/MAW MAW_SHA --default-sha DEFAULT_SHA
+python -I SCRIPT --order ORDER --out REVIEW start --ref v0.6.13 --revision TOOL_SHA --prey OWNER/PREY PREY_SHA --maw OWNER/MAW MAW_SHA --default-sha DEFAULT_SHA
 ```
 
 Keep the printed order fingerprint and run URL. Let the host command wait.
 After interruption use the same files and original trusted pins with
-`python -I SCRIPT --order ORDER --out REVIEW resume --ref v0.6.12 --revision TOOL_SHA --fingerprint HASH`.
+`python -I SCRIPT --order ORDER --out REVIEW resume --ref v0.6.13 --revision TOOL_SHA --fingerprint HASH`.
 Resume only reads. Never dispatch again to recover. Stop on failure, expired
 evidence or missing transport. Do not fetch a local repository or process an
 unverified download. Report the reason and retain the original order.
@@ -33,9 +33,42 @@ Verify line relevance before citing it. File and navigation links locate evidenc
 but cannot prove a behavior. Keep unsupported claims on hold. Never claim
 transfer permission from a mode, or independent review from this assessment.
 
-In this session explain keep, reject, duplicate or hold for each reviewed ID.
+In this session explain keep, reject, duplicate or hold for every visible ID.
 For each keep, include a clickable full-commit source line range, the receiving
 location, why it matters, how to adapt it, licence constraints and a proposed
 check. Recheck receiving drift before preparing an optional local issue draft.
 Report unrun checks, unavailable usage and empty results honestly. Do not mutate
 the ledger or publish an issue, patch or PR.
+
+## Full review for result version 2
+
+Use the trusted 0.6.13 plugin and producer together. The host checks both
+repository pins, all card IDs, group counts and link ranges. Retain the
+transport's printed order fingerprint and result SHA-256 separately. A verified
+download ends acquisition. It does not complete the review.
+
+Read every visible ID, including everything after the first page. Start with
+the mechanisms relevant to the private question. Inspect all other cards too.
+Keep the original score and rank when changing reading order. Group repeated
+IDs by receiving repository for comparison, retaining each pair's evidence
+and judgment. Verify receiving behavior at the pinned revision and distinguish
+current work from that snapshot. Shared checks are observations. They may
+describe different test steps or excluded platforms. A contextual anchor
+suggests where to investigate and earns no automatic precision credit.
+
+Write a private UTF-8 JSON object with `order_hash`, `sha256` and `decisions`.
+Use the two trusted values above. Emit one object per visible ID in the exact
+`result.candidates` order, with `id`, `decision` (keep, reject, duplicate or
+hold) and a nonempty `reason`. Include `target` and `check` for keeps. Retain
+source references, rationale and rights constraints. Use an empty list only
+for a verified zero. Suppressed groups are never votes. Run the sibling script
+after reading the last page.
+
+```text
+python -I -S CHECK_REVIEW_SCRIPT --review REVIEW --decisions DECISIONS --fingerprint HASH --sha256 RESULT_SHA256
+```
+
+A successful check confirms completeness and binding only. A missing decision,
+interruption or failed check means incomplete. Report the outstanding IDs and
+resume the private review with the same documents. Never substitute automatic
+holds, infer success from an empty file or redispatch to finish reading.

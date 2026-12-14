@@ -11,6 +11,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from .action_index import PairIndex
 from .action_order import (
     LEDGER_BYTES,
     LIMITS,
@@ -68,6 +69,7 @@ def compare_pair(
     maw: CommittedSnapshot,
     root: Path,
     metadata: dict[str, dict[str, Any]],
+    index: PairIndex | None = None,
 ) -> CompareResult:
     if (prey.commit_oid, maw.commit_oid) != (order.pair.prey.commit_sha, order.pair.maw.commit_sha):
         raise CrabError("pair identity mismatch")
@@ -103,6 +105,7 @@ def compare_pair(
         results[1],
         options=opts,
         admitted_maw_owner=order.pair.maw.repository.split("/")[0],
+        review_leads=index.leads if index else None,
     )
 
 
@@ -191,8 +194,9 @@ def produce(order: Order, volume: Path) -> dict[str, Any]:
             acquire(prey, root / "prey.git", budget, attempts) as source,
             acquire(maw, root / "maw.git", budget, attempts) as target,
         ):
-            result = compare_pair(order, source, target, root, metadata)
-            bundle = evidence(result, source, target)
+            index = PairIndex(source, target)
+            result = compare_pair(order, source, target, root, metadata, index)
+            bundle = evidence(result, source, target, index)
             bundle["sniff"] = {"size_kb": report.size_kb, "fork": report.fork}
             bundle["usage"] = {
                 "provider_attempts": attempts.attempts,
@@ -224,7 +228,7 @@ def main() -> None:
         phase = "export"
         payload = encode(
             {
-                "schema": "hungry-crab.action-result/1",
+                "schema": "hungry-crab.action-result/2",
                 "order": order.wire(),
                 "run": int(os.environ["GITHUB_RUN_ID"]),
                 "attempt": 1,

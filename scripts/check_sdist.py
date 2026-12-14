@@ -30,6 +30,7 @@ def verify_sdist(archive: Path) -> None:
         "CODE_OF_CONDUCT.md",
         "src/hungry_crab/__init__.py",
         "src/hungry_crab/data/report.css",
+        "src/hungry_crab/data/scoring.yml",
     }
     missing = required - relative
     if missing:
