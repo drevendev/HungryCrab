@@ -35,6 +35,8 @@ def _load_policy(snapshot: StrictSnapshot) -> MawConfig:
         ValueError,
         TypeError,
         KeyError,
+        IndexError,
+        AttributeError,
         OverflowError,
         RecursionError,
     ):
