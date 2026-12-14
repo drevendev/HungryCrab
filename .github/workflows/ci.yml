@@ -20,6 +20,25 @@ env:
   PYTHONIOENCODING: utf-8
 
 jobs:
+  action-crabbing:
+    name: Action Crabbing (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          python-version: "3.11"
+      - run: python -I -S skills/eat/scripts/action_crab.py --help
+      - run: uv sync --locked
+      - run: uv run pytest tests/test_action_crabbing.py tests/test_strict_maw_controls.py -q
+
   novelty-exclusions:
     name: Immutable novelty (${{ matrix.os }}, Python ${{ matrix.python }})
     runs-on: ${{ matrix.os }}

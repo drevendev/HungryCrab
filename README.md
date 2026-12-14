@@ -61,11 +61,17 @@ maintenance issues to their fixes and checks under the [scope](docs/releases/0.6
 The earlier [0.6.9 release record](docs/releases/0.6.9-candidate.md) covers MIT/path-licence,
 source-reading, evidence-integrity and host-safety fixes.
 The [0.6.11 scope](docs/releases/0.6.11-scope.md) records the released capabilities
-and open checks. The full local Codex and Actions workflow and the independent
-discovery acceptance are tracked for 0.7 in
+and open checks.
+
+**Planned for [0.6.12](docs/releases/0.6.12-scope.md)** is a supervised
+[Action Crabbing pilot](docs/experiments/0.6.12-action-crabbing.md) for a named
+pair. GitHub Actions runs the scripts without a model. The Codex session that
+invoked the skill evaluates the returned candidates without cloning the prey.
+The full workflow and independent discovery acceptance are tracked for 0.7 in
 [#585](https://github.com/drevendev/HungryCrab/issues/585) and
 [#540](https://github.com/drevendev/HungryCrab/issues/540). Search remains experimental.
-The latest comparison confirmed zero useful changes in either arm.
+The [latest reported study](https://github.com/drevendev/HungryCrab/issues/540#issuecomment-6860272266)
+left two independent reviews incomplete.
 
 ## The metaphor, in five words
 
