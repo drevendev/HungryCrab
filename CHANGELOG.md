@@ -7,6 +7,29 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.6.12] - 2026-12-14
+
+### Added
+
+- Add supervised [Action Crabbing](docs/action-crabbing.md) for one public
+  GitHub pair. The trusted workflow compares pinned snapshots with committed
+  maw policy and ledger decisions. The invoking Codex session reviews the
+  verified menu without acquiring a local prey repository (#683, #786).
+- Bind the single JSON upload to a provider-visible attempt receipt, verify
+  archive and member digests, preserve source links and expose coverage,
+  usage and explicit holds. This route carries no transfer or publication
+  authority. Interactive investigation and effectiveness remain open for 0.7.
+- Count the supported literal CI matrix exclusion subset (#751).
+
+### Fixed
+
+- Refuse incomplete transport input on Windows, retain provider exhaustion
+  and enforce deadlines through Feeder publication (#740, #745, #750, #759).
+- Check regular export members, staged file hashes and expected prey identity.
+  Keep Feeder comparison from starting implicit remote acquisition.
+- Restore README, licence and ignore-file links from admitted evidence in
+  the Actions review when the underlying presence rule has no file witness.
+
 ## [0.6.11] - 2026-11-29
 
 ### Added
@@ -1448,7 +1471,8 @@ ledger, the Agent Skills and the Claude Code plugin).
 - CI on Ubuntu and Windows with Python 3.11 and 3.14: ruff, mypy, pytest and a self-digest
   smoke test.
 
-[Unreleased]: https://github.com/drevendev/HungryCrab/compare/v0.6.11...HEAD
+[Unreleased]: https://github.com/drevendev/HungryCrab/compare/v0.6.12...HEAD
+[0.6.12]: https://github.com/drevendev/HungryCrab/compare/v0.6.11...v0.6.12
 [0.6.11]: https://github.com/drevendev/HungryCrab/compare/v0.6.10...v0.6.11
 [0.6.10]: https://github.com/drevendev/HungryCrab/compare/v0.6.9...v0.6.10
 [0.6.9]: https://github.com/drevendev/HungryCrab/compare/v0.6.8...v0.6.9

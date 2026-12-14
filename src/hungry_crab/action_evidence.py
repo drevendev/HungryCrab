@@ -14,6 +14,7 @@ from .fetch.strict_committed_snapshot import CommittedSnapshot
 from .mdutil import MdDoc
 from .nutrients import Candidate
 from .safety import safe_name
+from .typeutil import as_dict, as_list
 
 # These narrow anchors aid navigation. A file-level observation does not
 # establish a particular line's behavior or grant permission to copy it.
@@ -56,11 +57,18 @@ def source_link(
 
 
 def _card(
-    candidate: Candidate, snapshot: CommittedSnapshot, url: str, targets: set[str]
+    candidate: Candidate,
+    snapshot: CommittedSnapshot,
+    url: str,
+    targets: set[str],
+    hygiene: dict[str, list[str]],
 ) -> dict[str, Any]:
+    # These presence rules have no Evidence objects in ordinary Compare.
+    # Recover only the miner's actual file within its admitted selection.
+    paths = [item.path for item in candidate.evidence] or hygiene.get(candidate.key, [])
     links = []
-    for item in candidate.evidence:
-        witness = source_link(snapshot, url, item.path, candidate.key)
+    for path in paths:
+        witness = source_link(snapshot, url, path, candidate.key)
         if witness:
             links.append(witness)
     return {
@@ -69,7 +77,7 @@ def _card(
         "what": candidate.what,
         "prey_state": candidate.prey_state,
         "maw_state": candidate.maw_state,
-        "receiving_paths": [item.path for item in candidate.evidence if item.path in targets],
+        "receiving_paths": [path for path in paths if path in targets],
         "score": candidate.score,
         "effort": candidate.effort,
         "risk": candidate.risk,
@@ -77,7 +85,7 @@ def _card(
         "mode": candidate.license_mode,
         "material": candidate.material,
         "sources": links,
-        "source_status": "linked" if links and len(links) == len(candidate.evidence) else "hold",
+        "source_status": "linked" if links and len(links) == len(paths) else "hold",
         "transfer": "hold",
     }
 
@@ -89,7 +97,18 @@ def evidence(
     if not url or result.prey.sha != prey.commit_oid or result.maw.sha != maw.commit_oid:
         raise CrabError("unbound source evidence")
     targets = set(result.maw.inventory["evidence_files"])
-    cards = [_card(c, prey, url, targets) for c in result.candidates]
+    paths = set(result.prey.inventory["evidence_files"])
+    readme = as_dict(result.prey.docs.get("readme")).get("path")
+    hygiene = {
+        "hygiene.readme": [readme] if isinstance(readme, str) and readme in paths else [],
+        "hygiene.gitignore": [p for p in paths if p.lower() == ".gitignore"],
+        "hygiene.license": [
+            p
+            for p in as_list(result.prey.license.get("license_files"))
+            if isinstance(p, str) and p in paths
+        ],
+    }
+    cards = [_card(c, prey, url, targets, hygiene) for c in result.candidates]
     menu = MdDoc("Action Crabbing menu", source="Untrusted evidence for review only.")
     menu.section("Summary").line(f"{len(cards)} visible, {len(result.hidden)} hidden.")
     for card in cards:

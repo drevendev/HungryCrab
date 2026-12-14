@@ -65,6 +65,9 @@ def test_review_only_pair(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, hidde
         tmp_path / "source",
         {
             workflow: base + b"      - uses: actions/cache@v4\n",
+            "README.md": b"# Intro\n\nprivate-canary-prose\n",
+            ".gitignore": b"build/\n",
+            "LICENSE": b"MIT License\n",
         },
     )
     decision = {"id": "crab:ci:ci.cache", "status": "rejected", "reason": "canary-secret"}
@@ -88,6 +91,10 @@ def test_review_only_pair(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, hidde
     bundle = evidence(result, prey, maw)
     assert b"canary" not in encode(bundle)
     assert b"target" not in encode(bundle["controls"])
+    for key, path in (("readme", "README.md"), ("license", "LICENSE"), ("gitignore", ".gitignore")):
+        card = next(c for c in bundle["candidates"] if c["id"] == f"crab:hygiene:hygiene.{key}")
+        assert card["sources"][0]["path"] == path
+        assert card["source_status"] == "linked"
     matches = [c for c in bundle["candidates"] if c["id"] == decision["id"]]
     if hidden:
         assert not matches and bundle["hidden"] >= 1

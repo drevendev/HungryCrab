@@ -39,8 +39,8 @@ The prey is never executed. Not one line of its text reaches your issues unless 
 it may.
 
 **Status: [latest published release](https://github.com/drevendev/HungryCrab/releases/latest).
-The 0.6.11 reliability patch includes acquisition, novelty and discovery accounting
-repairs and internal Actions evidence checks.** The CLI is available on
+Version 0.6.12 adds supervised [Action Crabbing](docs/action-crabbing.md)
+for fixed public GitHub pairs.** The CLI is available on
 [PyPI](https://pypi.org/project/hungry-crab/).
 Update the CLI and plugins for bounded Windows/Linux acquisition, authenticated notices,
 runtime evidence and source-linked behavior findings (see the [changelog](CHANGELOG.md)).
@@ -63,10 +63,11 @@ source-reading, evidence-integrity and host-safety fixes.
 The [0.6.11 scope](docs/releases/0.6.11-scope.md) records the released capabilities
 and open checks.
 
-**Planned for [0.6.12](docs/releases/0.6.12-scope.md)** is a supervised
-[Action Crabbing pilot](docs/experiments/0.6.12-action-crabbing.md) for a named
-pair. GitHub Actions runs the scripts without a model. The Codex session that
-invoked the skill evaluates the returned candidates without cloning the prey.
+**[Action Crabbing](docs/action-crabbing.md)** requires dispatch rights on the
+Hungry Crab workflow. GitHub Actions runs the scripts without a model. The Codex
+session that invoked the eat skill evaluates the returned candidates without
+cloning the prey. The route supports review and a local issue draft only.
+The [pilot](docs/experiments/0.6.12-action-crabbing.md) is planned after release.
 The full workflow and independent discovery acceptance are tracked for 0.7 in
 [#585](https://github.com/drevendev/HungryCrab/issues/585) and
 [#540](https://github.com/drevendev/HungryCrab/issues/540). Search remains experimental.
