@@ -1,4 +1,4 @@
-# Action Crabbing in 0.6.12
+# Action Crabbing in 0.6.13
 
 Use this route for a named public GitHub pair when you want Codex to review
 a menu without cloning the prey. Say, for example:
@@ -24,7 +24,7 @@ For the existing local CLI and reusable workflow see [Feeder](feeder.md).
   the result and run metadata may be visible to others. Keep the receiving goal
   in Codex. The order excludes unpublished changes. Check for local edits and
   review the selected maw commit before sending it.
-- Pin the tool to the reviewed release commit behind `v0.6.12`. Resolve the
+- Pin the tool to the reviewed release commit behind `v0.6.13`. Resolve the
   annotated tag to its commit, then check it against the release record. Never
   use an untrusted artifact's suggested revision. The pinned workflow checks
   its own revision again before acquisition.
@@ -76,9 +76,29 @@ Verify its relevance before recommending a change. Check actual receiving
 behavior, pending work and drift locally. No transfer, independent review,
 issue publication or PR authorization follows from a card.
 
-[Release scope](releases/0.6.12-scope.md) · [Pilot protocol](experiments/0.6.12-action-crabbing.md)
+[Release scope](releases/0.6.13-scope.md) · [Pilot protocol](experiments/0.6.13-action-crabbing.md)
 
-## Hosted controls on 2026-12-14
+## Reading the evidence
+
+Read all visible cards and run the [offline completeness check](../skills/eat/references/action-crabbing.md#full-review-for-result-version-2).
+Use a matched producer and plugin. Earlier receipts retain the earlier schema.
+Version 2 carries counts before filtering, redacted category and reason groups,
+the original rank, typed source and receiving observations, and a proposed
+check. An empty inventory may follow suppression, shared checks alone, or no
+candidates. Failed admission yields no completed inventory. Missing channels
+cannot support a claim of absence.
+
+Observations are bounded lexical matches. Each role inspects at most 1,536
+eligible Python, workflow and configuration files, 256 KiB each and 12 MiB
+in total. The index reports skips, keeps up to three files per signal and
+does not return source text. Expressions, aliases, indirect calls, unsupported
+languages and unrecognized layouts can escape detection. Check line relevance
+and the actual receiving contract. A probe is a hypothesis, including when
+both sides have a similar mechanism. Matrix facts report literal combinations
+only when supported. A null value means unknown. A job index starts at one.
+Review status concerns licence evidence. All transfers remain held.
+
+## 0.6.12 hosted controls on 2026-12-14
 
 The implementation at [3198941](https://github.com/drevendev/HungryCrab/commit/3198941a56279bb7941511b9a59beccae2eda672)
 processed these public Hungry Crab pairs. Each run used five provider attempts,

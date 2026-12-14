@@ -13,6 +13,7 @@ import pytest
 from test_strict_maw_controls import _snapshot
 
 from hungry_crab import action_transport
+from hungry_crab.action_contract import validate_projection
 from hungry_crab.action_evidence import evidence
 from hungry_crab.action_order import WORKFLOW, Order, digest, encode, parse_order
 from hungry_crab.action_producer import compare_pair
@@ -89,6 +90,7 @@ def test_review_only_pair(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, hidde
     )
     assert result.scoring.categories["ci"] == 0.41
     bundle = evidence(result, prey, maw)
+    validate_projection(_order(), bundle)
     assert b"canary" not in encode(bundle)
     assert b"target" not in encode(bundle["controls"])
     for key, path in (("readme", "README.md"), ("license", "LICENSE"), ("gitignore", ".gitignore")):
@@ -98,6 +100,9 @@ def test_review_only_pair(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, hidde
     matches = [c for c in bundle["candidates"] if c["id"] == decision["id"]]
     if hidden:
         assert not matches and bundle["hidden"] >= 1
+        assert {"category": "ci", "reason": "ledger", "count": 1, "redacted": True} in bundle[
+            "suppressed"
+        ]
     else:
         assert matches[0]["sources"][0]["url"].endswith("/test.yml#L7-L7")
         assert matches[0]["transfer"] == "hold"
@@ -106,7 +111,7 @@ def test_review_only_pair(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, hidde
 def _records(order: Order) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any], bytes]:
     content = encode(
         {
-            "schema": "hungry-crab.action-result/1",
+            "schema": "hungry-crab.action-result/2",
             "order": order.wire(),
             "run": 42,
             "attempt": 1,
@@ -122,6 +127,11 @@ def _records(order: Order) -> tuple[dict[str, Any], dict[str, Any], dict[str, An
             "coverage": {key: {"complete": True, "unexplained": 0} for key in ("prey", "maw")},
             "pages": {"gap": ["Gap"], "menu": ["Empty"]},
             "candidates": [],
+            "state": "no-candidates",
+            "hidden": 0,
+            "suppressed": [],
+            "shared_checks": [],
+            "before_filter": 0,
         }
     )
     data = io.BytesIO()
