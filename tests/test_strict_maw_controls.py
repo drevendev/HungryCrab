@@ -124,9 +124,7 @@ def test_invalid_policy_is_sanitized(tmp_path: Path, policy: bytes) -> None:
 
 
 def test_valid_tagged_policy_uses_admitted_bytes(tmp_path: Path) -> None:
-    snapshot = _snapshot(
-        tmp_path / "stage", {".crab.yml": b"license: !!str MIT\nledger: none\n"}
-    )
+    snapshot = _snapshot(tmp_path / "stage", {".crab.yml": b"license: !!str MIT\nledger: none\n"})
     config, ledger = load_strict_maw_controls(snapshot, maw_label="logical", max_ledger_bytes=1024)
     assert config.license == "MIT"
     assert config.ledger == "none"
