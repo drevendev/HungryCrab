@@ -160,12 +160,12 @@ jobs:
       - run: uv sync --locked --all-extras
       - name: Tests with coverage (one matrix leg)
         if: matrix.os == 'ubuntu-latest' && matrix.python == '3.14'
-        run: uv run pytest --cov --cov-report=term
+        run: uv run pytest --cov --cov-report=term --durations=50 --durations-min=0
       - name: Tests
         if: matrix.os != 'ubuntu-latest' || matrix.python != '3.14'
         env:
           CRAB_RELAY_FORENSICS_DIR: ${{ runner.temp }}/relay-full
-        run: uv run pytest
+        run: uv run pytest --durations=50 --durations-min=0
       - name: Retain full-suite Windows relay observations
         if: always() && matrix.os == 'windows-latest'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
