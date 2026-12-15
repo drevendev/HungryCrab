@@ -21,9 +21,7 @@ from hungry_crab.exploration import register
 def raw_template(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Path]:
     """Build real Git and digest evidence once; callers only mutate private copies."""
     base = tmp_path_factory.mktemp("paired-report-template")
-    directory, donor, _, finding = pair(
-        base / "fixture", now=datetime(2026, 10, 27, tzinfo=UTC)
-    )
+    directory, donor, _, finding = pair(base / "fixture", now=datetime(2026, 10, 27, tzinfo=UTC))
     register(directory, finding, source_repo=donor)
     meal = directory.parent.parent
     info = json.loads((meal / "meal.json").read_text())
