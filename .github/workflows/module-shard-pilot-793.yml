@@ -1,0 +1,122 @@
+name: Module shard feasibility pilot 793
+
+on:
+  push:
+    branches: [crabby/module-shard-pilot-793]
+
+permissions:
+  contents: read
+
+jobs:
+  paired:
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+    env:
+      PYTHONIOENCODING: utf-8
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          python-version: "3.11"
+      - run: uv sync --locked --all-extras
+      - name: Compare one and two pytest processes on the same runner
+        shell: python
+        env:
+          PILOT_DIR: ${{ runner.temp }}/module-shard-793
+        run: |
+          import concurrent.futures
+          import datetime
+          import json
+          import os
+          import pathlib
+          import subprocess
+          import time
+          import xml.etree.ElementTree as ET
+
+          root = pathlib.Path(os.environ["PILOT_DIR"])
+          root.mkdir(parents=True, exist_ok=True)
+          modules = ["tests/test_novelty_publication.py", "tests/test_mcp_snapshots.py", "tests/test_paired_report.py"]
+          groups = [modules[:1], modules[1:]]
+          stems = {pathlib.Path(m).stem: m for m in modules}
+          base = ["uv", "run", "--no-sync", "python", "-m", "pytest", "-p", "no:cacheprovider"]
+          collected = subprocess.run(base + ["--collect-only", "-q", *modules],
+                                     capture_output=True, text=True, encoding="utf-8", check=True)
+          ids = [line.strip() for line in collected.stdout.splitlines()
+                 if any(line.startswith(m + "::") for m in modules)]
+          (root / "collection.txt").write_text(collected.stdout, encoding="utf-8")
+          if len(ids) != len(set(ids)) or not all(any(n.startswith(m + "::") for n in ids) for m in modules):
+              raise RuntimeError(f"Unexpected collection: {ids!r}")
+
+          def day():
+              return datetime.datetime.now(datetime.timezone.utc).date().isoformat()
+
+          def invoke(label, selected):
+              nodes = [n for n in ids if n.split("::", 1)[0] in selected]
+              report = root / (label + ".xml")
+              started = time.perf_counter()
+              proc = subprocess.run(
+                  base + ["-q", "--durations=0", "--durations-min=0",
+                          "--basetemp", str(root / (label + "-tmp")),
+                          "--junitxml", str(report), *selected],
+                  capture_output=True, text=True, encoding="utf-8", errors="replace",
+              )
+              elapsed = time.perf_counter() - started
+              (root / (label + ".log")).write_text(proc.stdout + "\n" + proc.stderr,
+                                                   encoding="utf-8")
+              if proc.returncode or not report.is_file():
+                  raise RuntimeError(f"{label} failed, exit={proc.returncode}")
+              cases = []
+              for item in ET.parse(report).iter("testcase"):
+                  state = next((kind for kind in ("failure", "error", "skipped")
+                                if item.find(kind) is not None), "passed")
+                  module = stems[item.attrib["classname"].split(".")[-1]]
+                  cases.append((module + "::" + item.attrib["name"], state))
+              expected = set(nodes)
+              actual = {node for node, _ in cases}
+              if len(cases) != len(nodes) or actual != expected:
+                  raise RuntimeError(f"{label} node mismatch: {cases!r}")
+              if any(state != "passed" for _, state in cases):
+                  raise RuntimeError(f"{label} non-pass: {cases!r}")
+              return {"label": label, "seconds": elapsed, "cases": sorted(cases)}
+
+          runs = []
+          initial_day = day()
+          for index, mode in enumerate(("serial", "parallel", "parallel", "serial")):
+              prefix = f"{index}-{mode}"
+              started = time.perf_counter()
+              if mode == "serial":
+                  shards = [invoke(prefix, modules)]
+              else:
+                  with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+                      futures = [pool.submit(invoke, f"{prefix}-{n}", groups[n])
+                                 for n in range(2)]
+                      shards = [future.result() for future in futures]
+              elapsed = time.perf_counter() - started
+              cases = sorted(case for shard in shards for case in shard["cases"])
+              if len(cases) != len(ids) or {node for node, _ in cases} != set(ids):
+                  raise RuntimeError("Missing or repeated cases")
+              if runs and cases != runs[0]["cases"]:
+                  raise RuntimeError("Serial/parallel outcome mismatch")
+              runs.append({"mode": mode, "wall_seconds": elapsed,
+                           "worker_seconds": sum(s["seconds"] for s in shards),
+                           "cases": cases, "shards": shards, "utc_day": day()})
+              (root / "summary.json").write_text(json.dumps(runs, indent=2), encoding="utf-8")
+              print(json.dumps(runs[-1]), flush=True)
+              if day() != initial_day:
+                  raise RuntimeError("UTC boundary crossed; measurement invalid")
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: module-shard-793-${{ matrix.os }}-py311
+          path: |
+            ${{ runner.temp }}/module-shard-793/*.txt
+            ${{ runner.temp }}/module-shard-793/*.log
+            ${{ runner.temp }}/module-shard-793/*.xml
+            ${{ runner.temp }}/module-shard-793/*.json
+          if-no-files-found: warn
