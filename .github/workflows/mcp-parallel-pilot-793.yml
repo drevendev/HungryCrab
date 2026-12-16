@@ -13,7 +13,6 @@ jobs:
     timeout-minutes: 20
     env:
       PYTHONIOENCODING: utf-8
-      PILOT_DIR: ${{ runner.temp }}/mcp-parallel-793
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -24,6 +23,8 @@ jobs:
       - run: uv sync --locked --all-extras
       - name: Compare one and two pytest processes on the same runner
         shell: python
+        env:
+          PILOT_DIR: ${{ runner.temp }}/mcp-parallel-793
         run: |
           import concurrent.futures
           import datetime
