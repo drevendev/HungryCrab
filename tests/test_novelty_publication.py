@@ -245,27 +245,19 @@ def test_indexed_candidate_later_supersession_is_not_lost(
 def test_scoped_pr_allows_its_exact_prepared_tracked_implementation(
     tmp_path: Path, mode: str, tamper: str
 ) -> None:
-    initial, donor, maw, finding = pair(tmp_path, hunger="true")
-    git(maw, "config", "user.name", "Owned Publisher")
-    git(maw, "config", "user.email", "owned@example.invalid")
-    if tamper.startswith("baseline-"):
-        note = maw / "maintainer.txt"
-        note.write_text("committed notes\n", encoding="utf-8")
-        git(maw, "add", "maintainer.txt")
-        git(maw, "commit", "-m", "test: owned tracked maintainer input")
-        note.write_text("maintainer baseline\n", encoding="utf-8")
-        compared, _, _, _ = compare_for_maw(
-            Target(path=donor),
-            maw,
-            digest_options=DigestOptions(cache_root=tmp_path / "dirty-cache"),
-            record_ledger=False,
-        )
-        assert compared.meal_dir is not None
-        initial = exploration.initialize(compared.meal_dir, PLAN, maw=maw)
-        finding["maw_evidence"] = [
-            {**reference, "sha": compared.menu["maw"]["sha"]}
-            for reference in finding["maw_evidence"]
-        ]
+    def prepare_maw(maw: Path) -> None:
+        git(maw, "config", "user.name", "Owned Publisher")
+        git(maw, "config", "user.email", "owned@example.invalid")
+        if tamper.startswith("baseline-"):
+            note = maw / "maintainer.txt"
+            note.write_text("committed notes\n", encoding="utf-8")
+            git(maw, "add", "maintainer.txt")
+            git(maw, "commit", "-m", "test: owned tracked maintainer input")
+            note.write_text("maintainer baseline\n", encoding="utf-8")
+
+    # Observe the actual prepared baseline once; the discarded clean meal was
+    # never consumed by these publication controls.
+    initial, donor, maw, finding = pair(tmp_path, hunger="true", prepare_maw=prepare_maw)
     directory = exploration.initialize(
         initial.parent.parent, {**PLAN, "novelty_scope": scope_plan(maw)}, maw=maw
     )
