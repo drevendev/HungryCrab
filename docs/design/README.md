@@ -16,7 +16,11 @@ useful for your own repository without violating licenses) and for its overlay
 | [07-scheduled-crab.md](07-scheduled-crab.md) | The local sibling of the evolving crab: crave → hunt → eat → serve → grow → trial → taste → molt → harden, one phase per wake-up, on this repository or on any target it is pointed at |
 | [08-budgets-and-feeder.md](08-budgets-and-feeder.md) | Two policies that decide who the crab is for: what a token budget is allowed to do to a digest, and how a repository digests prey in CI with no model and no agent at all |
 
-## Current planned direction: local Codex + GitHub Actions (0.7)
+## Action Crabbing with local Codex and GitHub Actions
+
+The [0.6.12 scope](../releases/0.6.12-scope.md) covers the first supervised
+fixed-pair route and its [pilot series](../experiments/0.6.12-action-crabbing.md).
+Only trusted scripts run on Actions. The invoking Codex session judges candidates.
 
 The owner-selected 0.7 contract is tracked in [#585](https://github.com/drevendev/HungryCrab/issues/585).
 The canonical specifications are pinned to the reviewed source revision, not to mutable

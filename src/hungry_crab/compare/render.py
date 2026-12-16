@@ -69,6 +69,8 @@ def gap_doc(
     candidates: list[Candidate],
     facts: dict[str, Any],
     verdict: dict[str, Any],
+    *,
+    history_available: bool = True,
 ) -> MdDoc:
     doc = MdDoc(
         f"Gap: {safe_name(maw.label)} vs {safe_name(prey.label)}@{prey.short_sha}",
@@ -119,20 +121,23 @@ def gap_doc(
         deps.line("")
     signals = doc.section("History signals of the prey", priority=3)
     fix_prone = [as_dict(f) for f in as_list(prey.history.get("fix_prone"))[:8]]
-    if fix_prone:
+    if not history_available:
+        signals.para("History was not collected for this profile.")
+    elif fix_prone:
         signals.table(
             ["File", "Commits", "Fix ratio"],
             ([safe_name(f.get("path")), f.get("commits"), f.get("fix_ratio")] for f in fix_prone),
         )
     else:
         signals.para("No fix-prone files with enough history.")
-    signals.kv(
-        [
-            ("Conventional commits", _both(maw, prey, "conventional_commits_ratio")),
-            ("Release cadence (days)", _both(maw, prey, "release_cadence_days")),
-            ("Bus factor", _both(maw, prey, "bus_factor")),
-        ]
-    )
+    if history_available:
+        signals.kv(
+            [
+                ("Conventional commits", _both(maw, prey, "conventional_commits_ratio")),
+                ("Release cadence (days)", _both(maw, prey, "release_cadence_days")),
+                ("Bus factor", _both(maw, prey, "bus_factor")),
+            ]
+        )
     behind = doc.section("Maw has, prey lacks (for context)", priority=4)
     behind.table(
         ["Trait", "Maw", "Prey"], ([safe_name(v) for v in row] for row in maw_ahead), max_rows=25

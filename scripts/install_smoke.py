@@ -13,6 +13,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import tomllib
 from pathlib import Path
 
@@ -180,10 +181,22 @@ def main() -> int:
         archive = next(built.glob("*.tar.gz"))
         workspace = directory / "workspace"
         repositories(workspace, env)
-        for extra, package in (("base", archive), ("mcp", wheel)):
-            home = directory / extra
+        for extra, package in (
+            ("base", archive),
+            ("base", wheel),
+            ("mcp", archive),
+            ("mcp", wheel),
+        ):
+            case = f"{extra}-{'wheel' if package == wheel else 'sdist'}"
+            home = directory / case
+            started = time.monotonic()
             bin_dir = home / "bin"
-            tool_env = {**env, "UV_TOOL_DIR": str(home / "tools"), "UV_TOOL_BIN_DIR": str(bin_dir)}
+            tool_env = {
+                **env,
+                "UV_TOOL_DIR": str(home / "tools"),
+                "UV_TOOL_BIN_DIR": str(bin_dir),
+                "UV_CACHE_DIR": str(home / "cache"),
+            }
             requirement = f"hungry-crab{'[mcp]' if extra == 'mcp' else ''} @ {package.as_uri()}"
             run(
                 [uv, "tool", "install", "--python", sys.executable, requirement],
@@ -198,6 +211,21 @@ def main() -> int:
                 / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
             )
             module = [str(interpreter), "-m", "hungry_crab"]
+            run(
+                [
+                    str(interpreter),
+                    "-I",
+                    "-c",
+                    (
+                        "from importlib.util import find_spec; "
+                        "from importlib.resources import files; "
+                        "assert files('hungry_crab').joinpath('data/scoring.yml').is_file(); "
+                        f"assert (find_spec('mcp') is not None) == {extra == 'mcp'}"
+                    ),
+                ],
+                cwd=directory,
+                env=tool_env,
+            )
             if not args.module_only:
                 assert (
                     run([command, "--version"], cwd=directory, env=tool_env).strip()
@@ -209,7 +237,7 @@ def main() -> int:
             )
             assert "discover" in run([*module, "--help"], cwd=directory, env=tool_env)
             isolated_inventory_smoke(interpreter, directory, tool_env)
-            launcher = directory / f"{extra} краб route.py"
+            launcher = directory / f"{case} краб route.py"
             run([*module, "launcher", str(launcher)], cwd=directory, env=tool_env)
             invocation = [str(interpreter), str(launcher)]
             assert (
@@ -226,7 +254,7 @@ def main() -> int:
                 run([*invocation, "--version"], cwd=directory, env=tool_env).strip()
                 == f"crab {version}"
             )
-            digest = directory / f"{extra}-digest"
+            digest = directory / f"{case}-digest"
             run(
                 [
                     *invocation,
@@ -242,7 +270,7 @@ def main() -> int:
                 cwd=directory,
                 env=tool_env,
             )
-            report = directory / f"{extra}-report.html"
+            report = directory / f"{case}-report.html"
             run(
                 [*invocation, "report", str(digest), "--out", str(report)],
                 cwd=directory,
@@ -257,8 +285,11 @@ def main() -> int:
             )
             if extra == "mcp":
                 assert json.loads(check)["tools"] == ["crab_digest", "crab_menu"]
-                anyio.run(probe, invocation, workspace, directory / "mcp-cache")
-            print(f"PASS: {extra} ({package.suffix}), module/launcher, reinstall, digest and HTML")
+                anyio.run(probe, invocation, workspace, directory / f"{case}-cache")
+            print(
+                f"PASS: {case}, module/launcher, reinstall, digest and HTML "
+                f"in {time.monotonic() - started:.1f}s"
+            )
         if args.skills:
             npm = shutil.which("npm.cmd" if os.name == "nt" else "npm")
             node = shutil.which("node")

@@ -27,7 +27,7 @@ from urllib.parse import urlsplit
 
 from ..errors import CrabError, UsageError
 from ..file_lock import state_lock
-from .bounded import run_bounded
+from .bounded import MAX_JSON_BYTES, run_bounded
 
 CURRENT: contextvars.ContextVar[AcquisitionBudget | None] = contextvars.ContextVar(
     "crab_acquisition_budget", default=None
@@ -263,7 +263,13 @@ class AcquisitionBudget:
             raise UsageError("budgeted acquisition requires a GitHub or GitLab HTTPS URL")
 
     def run_git(
-        self, command: list[str], cwd: Path, env: dict[str, str], timeout: float
+        self,
+        command: list[str],
+        cwd: Path,
+        env: dict[str, str],
+        timeout: float,
+        *,
+        stdout_limit: int = MAX_JSON_BYTES,
     ) -> subprocess.CompletedProcess[bytes]:
         if os.name != "posix" and sys.platform != "win32":
             raise UsageError(
@@ -276,6 +282,7 @@ class AcquisitionBudget:
             cwd=str(cwd),
             env=env,
             timeout=timeout,
+            stdout_limit=min(stdout_limit, MAX_JSON_BYTES),
             process_group=True,
         )
 

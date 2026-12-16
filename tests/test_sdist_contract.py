@@ -21,6 +21,7 @@ REQUIRED = (
     "CODE_OF_CONDUCT.md",
     "src/hungry_crab/__init__.py",
     "src/hungry_crab/data/report.css",
+    "src/hungry_crab/data/scoring.yml",
 )
 
 
@@ -43,6 +44,11 @@ def test_source_archive_rejects_uncollectable_tests(tmp_path: Path) -> None:
     archive = _archive(tmp_path, *REQUIRED, "tests/test_hooks.py")
     with pytest.raises(ValueError, match="without their repository fixtures"):
         verify_sdist(archive)
+
+
+def test_source_archive_requires_scoring_rules(tmp_path: Path) -> None:
+    with pytest.raises(ValueError, match=r"data/scoring\.yml"):
+        verify_sdist(_archive(tmp_path, *REQUIRED[:-1]))
 
 
 def test_source_archive_rejects_missing_runtime_files(tmp_path: Path) -> None:

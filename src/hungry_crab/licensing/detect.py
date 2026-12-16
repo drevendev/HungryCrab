@@ -987,6 +987,7 @@ class LicenseFindings:
     #   unreadable  a license file is there and no known license text matched it
     #   absent      no license file, no manifest declaration, no API license
     resolution: str = "absent"
+    diagnostics: list[str] = field(default_factory=list)
     candidates: list[str] = field(default_factory=list)
     scopes: list[dict[str, Any]] = field(default_factory=list)
 
@@ -1164,13 +1165,19 @@ def _resolve_unclear(
         )
 
 
-def _read_license_text(path: Path) -> str:
+def _read_license_text(path: Path, diagnostics: list[str] | None = None) -> str:
     """A grant must fit completely; a valid prefix cannot hide a distant rider."""
     try:
         with path.open("rb") as stream:
             raw = stream.read(200_001)
-        return raw.decode("utf-8", "replace") if len(raw) <= 200_000 else ""
+        if len(raw) <= 200_000:
+            return raw.decode("utf-8", "replace")
+        if diagnostics is not None:
+            diagnostics.append("size-limit")
+        return ""
     except OSError:
+        if diagnostics is not None:
+            diagnostics.append("read-failure")
         return ""
 
 
@@ -1200,7 +1207,8 @@ def detect_in_repo(
             directory_grants.append((rel, declared))
             continue
         path = root / rel
-        text = _read_license_text(path)
+        problems: list[str] = []
+        text = _read_license_text(path, problems)
         spdx, confidence = detect_from_text(text)
         note = ""
         reference = attribution_reference(text)
@@ -1211,6 +1219,7 @@ def detect_in_repo(
                 parts
                 and len(parts) == 1
                 and reference != rel
+                and (allowed_files is None or reference in allowed_files)
                 and _own_entry(root / reference, stat.S_ISREG)
             ):
                 referenced, _ = detect_from_text(_read_license_text(root / reference))
@@ -1250,7 +1259,11 @@ def detect_in_repo(
                     and _own_entry(root / target, stat.S_ISREG)
                 ):
                     spdx, confidence = detect_from_text(_read_license_text(root / target))
-                    note = "readable referenced grant" if spdx else "unreadable referenced grant"
+                    note = "recognized referenced grant" if spdx else "unresolved referenced grant"
+        if not spdx:
+            findings.diagnostics.extend(problems or ["unrecognized-text"])
+            if not note:
+                note = problems[0] if problems else "readable text without a recognized grant"
         findings.license_files.append(rel)
         start, end = _grant_region(text, spdx)
         original_lines = text.splitlines(keepends=True)
@@ -1411,10 +1424,6 @@ def detect_in_repo(
     elif findings.license_files:
         findings.spdx = "NOASSERTION"
         findings.resolution = "unreadable"
-        findings.conflicts.append("root licence text could not establish a grant")
-        findings.notes.append(
-            f"{', '.join(findings.license_files)} is unreadable: a human has to read it"
-        )
     else:
         fallback = max(
             (e for e in findings.evidence if e.spdx),
@@ -1431,7 +1440,14 @@ def detect_in_repo(
     if any(item.source == "file" and item.spdx is None for item in findings.evidence):
         findings.spdx = "NOASSERTION"
         findings.resolution = "unreadable"
-        findings.conflicts.append("an unreadable root licence leaves the grant unresolved")
+        findings.conflicts.append("root licence text could not establish a grant")
+        findings.notes.append(
+            "Review root licence evidence in "
+            + ", ".join(findings.license_files)
+            + " ("
+            + ", ".join(sorted(set(findings.diagnostics)))
+            + ")"
+        )
     for item in findings.evidence:
         if (
             item.spdx
@@ -1447,8 +1463,11 @@ def detect_in_repo(
                     f"{item.path} declares {item.spdx}, text says {findings.spdx}"
                 )
                 continue
+            if findings.spdx != "NOASSERTION":
+                findings.diagnostics.append("contradictory-evidence")
             findings.conflicts.append(f"{item.source} {item.path} says {item.spdx}")
 
+    findings.diagnostics = sorted(set(findings.diagnostics))
     _scan_headers(root, code_files, findings, max_header_files)
 
     # Licence files below the root come in two kinds. Those in the project's own tree can say that

@@ -245,6 +245,33 @@ class GitRunner:
         stdout_limit: int | None = None,
     ) -> str:
         """Run ``git <args>`` and return stdout as text."""
+        return self._run(
+            *args, check=check, timeout=timeout, cwd=cwd, stdout_limit=stdout_limit
+        ).decode("utf-8", errors="replace")
+
+    def run_bytes(
+        self,
+        *args: str,
+        stdout_limit: int,
+        timeout: float | None = None,
+        cwd: Path | None = None,
+    ) -> bytes:
+        """Read exact stdout bytes, with a mandatory capture limit and checked exit status."""
+        if isinstance(stdout_limit, bool) or not isinstance(stdout_limit, int) or stdout_limit <= 0:
+            raise ValueError("Git output byte limit must be a positive integer")
+        return self._run(
+            *args, timeout=timeout, cwd=cwd, stdout_limit=stdout_limit, raw_output=True
+        )
+
+    def _run(
+        self,
+        *args: str,
+        check: bool = True,
+        timeout: float | None = None,
+        cwd: Path | None = None,
+        stdout_limit: int | None = None,
+        raw_output: bool = False,
+    ) -> bytes:
         args = guarded_arguments(args)
         command = [self.exe, *SAFE_CONFIG, *args]
         limit = timeout or self.timeout
@@ -280,7 +307,11 @@ class GitRunner:
             if hooks is not None:
                 check_effect()
             if budget is not None:
-                proc = budget.run_git(command, where, env, limit)
+                if raw_output:
+                    assert stdout_limit is not None
+                    proc = budget.run_git(command, where, env, limit, stdout_limit=stdout_limit)
+                else:
+                    proc = budget.run_git(command, where, env, limit)
             elif stdout_limit is not None:
                 proc = run_bounded(
                     command,
@@ -313,7 +344,6 @@ class GitRunner:
         finally:
             if hooks is not None:
                 hooks.cleanup()
-        stdout = proc.stdout.decode("utf-8", errors="replace")
         if budget is not None:
             budget.check()
         if check and proc.returncode != 0:
@@ -334,7 +364,7 @@ class GitRunner:
             raise ExternalCommandError(
                 f"git {shown} failed (exit {proc.returncode}): {stderr[-800:]}"
             )
-        return stdout
+        return proc.stdout
 
     def try_run(
         self,

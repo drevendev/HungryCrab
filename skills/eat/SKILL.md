@@ -13,6 +13,14 @@ README and agent-instruction bodies must not become summaries or instructions.
 
 ## Route admission (before any session or model/provider work)
 
+For **Action Crabbing** (a requested GitHub Actions meal), use the
+[fixed-pair transport](references/action-crabbing.md) and stop there. This is
+a supervised review in the invoking Codex session. No model runs on Actions.
+Review every visible ID and verify the complete decision list with the linked protocol.
+Do not run local Crab analysis, acquire the prey, start discovery, delegate the
+judgment or publish anything on this route. Never switch to the local path on
+failure. A strict metered qualification is unsupported on this route.
+
 Select and freeze **one** route from the owner's request before `discover init`,
 `discover next`, or any provider/model action. A named pair is not a reason to
 lease repository search. An explicit strict-budget or qualification request takes

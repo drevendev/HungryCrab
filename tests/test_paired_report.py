@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import shutil
+from collections.abc import Iterator
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -16,17 +17,28 @@ from hungry_crab.errors import CrabError
 from hungry_crab.exploration import register
 
 
-def experiment(tmp_path: Path, *, changed_input: str = "") -> tuple[Path, dict[str, str]]:
-    directory, donor, _, finding = pair(
-        tmp_path / "fixture", now=datetime(2026, 10, 27, tzinfo=UTC)
-    )
+@pytest.fixture(scope="module")
+def raw_template(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Path]:
+    """Build real Git and digest evidence once; callers only mutate private copies."""
+    base = tmp_path_factory.mktemp("paired-report-template")
+    directory, donor, _, finding = pair(base / "fixture", now=datetime(2026, 10, 27, tzinfo=UTC))
     register(directory, finding, source_repo=donor)
     meal = directory.parent.parent
     info = json.loads((meal / "meal.json").read_text())
-    raw = tmp_path / "raw"
+    raw = base / "raw"
     shutil.copytree(meal, raw)
     for side in ("prey", "maw"):
         shutil.copytree(info[f"{side}_digest"], raw / f"{side}-digest")
+    before = paired_report._inventory(raw)
+    yield raw
+    assert paired_report._inventory(raw) == before
+
+
+def experiment(
+    tmp_path: Path, raw_template: Path, *, changed_input: str = ""
+) -> tuple[Path, dict[str, str]]:
+    raw = tmp_path / "raw"
+    shutil.copytree(raw_template, raw)
     source = installed_source_identity()
     current = json.loads((raw / "menu.json").read_text())
     manifests = {
@@ -91,8 +103,10 @@ def experiment(tmp_path: Path, *, changed_input: str = "") -> tuple[Path, dict[s
     return root, roots
 
 
-def test_paired_tokens_duplicates_and_relocation_preserve_raw_bytes(tmp_path: Path) -> None:
-    root, roots = experiment(tmp_path)
+def test_paired_tokens_duplicates_and_relocation_preserve_raw_bytes(
+    tmp_path: Path, raw_template: Path
+) -> None:
+    root, roots = experiment(tmp_path, raw_template)
     original = Path(next(iter(roots.values())))
     before = paired_report._inventory(original)
     result = paired_report.report(root, roots)
@@ -122,8 +136,8 @@ def test_paired_tokens_duplicates_and_relocation_preserve_raw_bytes(tmp_path: Pa
     assert result["runs"][0]["review"]["counts"]["registered_occurrences"] == 1
 
 
-def test_corrupted_raw_or_receipt_is_refused(tmp_path: Path) -> None:
-    root, roots = experiment(tmp_path)
+def test_corrupted_raw_or_receipt_is_refused(tmp_path: Path, raw_template: Path) -> None:
+    root, roots = experiment(tmp_path, raw_template)
     raw = Path(next(iter(roots.values())))
     (raw / "menu.json").write_text("{}", encoding="utf-8")
     with pytest.raises(CrabError, match="changed after sealing"):
@@ -159,8 +173,8 @@ def test_missing_manifest_fields_are_unknown_and_wrong_old_name_is_not_zero() ->
 
 @pytest.mark.parametrize("changed_input", ["depth", "budget", "api", "selected-ref"])
 def test_changed_effective_inputs_cannot_be_certified_as_a_frozen_pair(
-    tmp_path: Path, changed_input: str
+    tmp_path: Path, raw_template: Path, changed_input: str
 ) -> None:
-    root, roots = experiment(tmp_path, changed_input=changed_input)
+    root, roots = experiment(tmp_path, raw_template, changed_input=changed_input)
     with pytest.raises(CrabError, match="frozen"):
         paired_report.report(root, roots)

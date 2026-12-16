@@ -218,3 +218,57 @@ def test_explicit_feedback_is_not_overridden_during_legacy_migration() -> None:
     )
     assert entry.feedback == "rejected"
     assert decision(entry) == "rejected"
+
+
+def test_control_ledger_preserves_legacy_decisions_without_backing_path(tmp_path: Path) -> None:
+    raw = json.dumps(
+        {
+            "entries": [
+                {
+                    "id": "crab:ci:ci.cache",
+                    "status": "rejected",
+                    "prey": "example/prey",
+                    "sha": "a" * 40,
+                    "reason": "already covered",
+                    "custom": "retained",
+                }
+            ],
+            "meals": [],
+            "custom": "legacy",
+        }
+    ).encode()
+    path = tmp_path / "ledger.json"
+    path.write_bytes(raw)
+    ordinary = Ledger.load(path, maw="logical-maw")
+    detached = Ledger.from_control_bytes(raw, maw="logical-maw")
+    assert detached.to_dict(now=NOW) == ordinary.to_dict(now=NOW)
+    assert detached.hidden_ids() == ordinary.hidden_ids()
+    assert detached.entries["crab:ci:ci.cache"].feedback == "rejected"
+    assert detached.path is None
+    path.unlink()
+    assert detached.save(now=NOW) is None
+    assert not path.exists()
+    assert detached.to_dict(now=NOW) == ordinary.to_dict(now=NOW)
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        b'{"PRIVATE_KEY": 1, "PRIVATE_KEY": 2}',
+        b'{"schema": "PRIVATE_SCHEMA"}',
+        b'{"entries": [{"id": "x", "status": "PRIVATE_STATUS"}]}',
+        b'{"entries": [{"id": "PRIVATE_ID"}, {"id": "PRIVATE_ID"}]}',
+        b'{"entries": [{"id": "x", "feedback": ["PRIVATE_FEEDBACK"]}]}',
+        b'{"entries": [{"id": "x", "score": 1e999}]}',
+        b'{"meals": [{"candidates": 1e999}]}',
+        b"",
+        b"\xff",
+        b"[]",
+    ],
+)
+def test_control_ledger_invalid_bytes_have_safe_diagnostic(raw: bytes) -> None:
+    with pytest.raises(CrabError, match=r"^LEDGER_CONTROL_INVALID$") as exc:
+        Ledger.from_control_bytes(raw, maw="logical-maw")
+    assert exc.value.hint is None
+    assert exc.value.__cause__ is None
+    assert exc.value.__context__ is None

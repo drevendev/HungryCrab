@@ -184,15 +184,39 @@ class Ledger:
 
     @classmethod
     def load(cls, path: Path | None, *, maw: str = "") -> Ledger:
-        ledger = cls(path, maw=maw)
         if path is not None:
             require_real_state_path(path)
         if path is None or not path.is_file():
-            return ledger
+            return cls(path, maw=maw)
         try:
             raw = path.read_bytes()
+        except OSError as exc:
+            raise CrabError(f"ledger {path} is not valid JSON: {exc}") from exc
+        return cls._from_bytes(raw, path=path, maw=maw)
+
+    @classmethod
+    def from_control_bytes(cls, raw: bytes, *, maw: str) -> Ledger:
+        """Parse caller-admitted control bytes without a backing path or private diagnostics.
+
+        Admission, exact path resolution and byte limits belong to the caller. A missing
+        ledger is handled separately, not by treating malformed or empty bytes as absent.
+        The detached ledger may be used for in-memory analysis but cannot save to disk.
+        """
+        try:
+            return cls._from_bytes(raw, path=None, maw=maw)
+        except (CrabError, ValueError, TypeError, ArithmeticError, RecursionError):
+            pass
+        # Raise outside the handler so neither the original exception nor its message
+        # becomes part of the public exception chain.
+        raise CrabError("LEDGER_CONTROL_INVALID")
+
+    @classmethod
+    def _from_bytes(cls, raw: bytes, *, path: Path | None, maw: str) -> Ledger:
+        ledger = cls(path, maw=maw)
+        try:
             loaded = json.loads(raw.decode("utf-8"), object_pairs_hook=_unique)
-            ledger._snapshot = hashlib.sha256(raw).digest()
+            if path is not None:
+                ledger._snapshot = hashlib.sha256(raw).digest()
             if not isinstance(loaded, dict):
                 raise ValueError("ledger must be an object")
             data = loaded
