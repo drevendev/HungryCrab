@@ -41,6 +41,7 @@ from .errors import CrabError, ExternalCommandError, UsageError
 from .fetch.catch import CatchOptions, catch, parse_since
 from .fetch.git import GitRunner
 from .fetch.issues import read_issues
+from .fetch.strict_committed_snapshot import CommittedSnapshot
 from .fs import is_link_stat, read_text
 from .miners import MINER_NAMES, MineContext, Miner, select_miners
 from .miners.base import bounded_warnings
@@ -50,6 +51,7 @@ from .typeutil import as_list
 SCHEMA = "hungry-crab.digest/1"
 MD_BUDGET = {"normal": 3500, "deep": 12000}
 TOTAL_BUDGET = 30_000
+_ADMITTED_INVENTORY_BYTES = 50_000_000
 
 
 def _noop(_: str) -> None:
@@ -81,10 +83,87 @@ class DigestResult:
     manifest: dict[str, Any]
     cached: bool
     reuse: dict[str, Any] | None = None
+    # Private in-memory producer receipt, never recovered from an exported manifest.
+    admitted_inventory_sha256: str | None = None
+    admitted_json_sha256: dict[str, str] | None = None
 
     @property
     def manifest_path(self) -> Path:
         return self.out_dir / "manifest.json"
+
+
+def _admitted_json_bytes(path: Path, label: str) -> bytes:
+    """Read one bounded regular member in the caller's exclusive private output scope."""
+    try:
+        if is_link_stat(path.lstat()) or not path.is_file():
+            raise CrabError(f"admitted {label} is not a regular file")
+        with path.open("rb") as stream:
+            raw = stream.read(_ADMITTED_INVENTORY_BYTES + 1)
+    except OSError as exc:
+        raise CrabError(f"admitted {label} is unavailable") from exc
+    if len(raw) > _ADMITTED_INVENTORY_BYTES:
+        raise CrabError(f"admitted {label} exceeds its byte limit")
+    return raw
+
+
+def read_admitted_inventory(result: DigestResult) -> dict[str, Any]:
+    """Consume the exact producer-bound inventory bytes, not a manifest's claim.
+
+    The caller must retain the original in-memory result and exclusive private
+    output scope. This is not a complete digest, snapshot or publication check.
+    """
+    if result.admitted_inventory_sha256 is None:
+        raise CrabError("admitted inventory has no trusted producer receipt")
+    raw = _admitted_json_bytes(result.out_dir / "inventory.json", "inventory")
+    if hashlib.sha256(raw).hexdigest() != result.admitted_inventory_sha256:
+        raise CrabError("admitted inventory byte identity mismatch")
+    try:
+        loaded = json.loads(raw)
+    except (ValueError, RecursionError) as exc:
+        raise CrabError("admitted inventory JSON is invalid") from exc
+    if not isinstance(loaded, dict):
+        raise CrabError("admitted inventory JSON must be an object")
+    return loaded
+
+
+def read_admitted_json(result: DigestResult, name: str) -> dict[str, Any]:
+    """Read verified producer JSON, never silently downgrade damaged evidence to empty facts.
+
+    An intentionally unproduced miner remains empty; an unexpected file is not a
+    substitute for the original producer receipt. Keep the private scope alive.
+    """
+    if (
+        Path(name).name != name
+        or "/" in name
+        or "\\" in name
+        or not name.endswith(".json")
+        or name in {"inventory.json", MANIFEST_NAME}
+        or artifact_owner(name) is None
+    ):
+        raise CrabError("invalid admitted JSON member")
+    receipts = result.admitted_json_sha256
+    if receipts is None:
+        raise CrabError("admitted JSON has no trusted producer receipt")
+    path = result.out_dir / name
+    expected = receipts.get(name)
+    if expected is None:
+        try:
+            path.lstat()
+        except FileNotFoundError:
+            return {}
+        except OSError as exc:
+            raise CrabError(f"cannot inspect admitted JSON member: {name}") from exc
+        raise CrabError(f"unexpected admitted JSON member: {name}")
+    raw = _admitted_json_bytes(path, name)
+    if hashlib.sha256(raw).hexdigest() != expected:
+        raise CrabError(f"admitted JSON byte identity mismatch: {name}")
+    try:
+        loaded = json.loads(raw)
+    except (ValueError, RecursionError) as exc:
+        raise CrabError(f"admitted JSON is invalid: {name}") from exc
+    if not isinstance(loaded, dict):
+        raise CrabError(f"admitted JSON must be an object: {name}")
+    return loaded
 
 
 def _load_json(path: Path) -> dict[str, Any] | None:
@@ -642,6 +721,28 @@ def _coverage(ctx: MineContext) -> dict[str, Any] | None:
     return dict(coverage) if isinstance(coverage, dict) else None
 
 
+def _admission_evidence(ctx: MineContext) -> dict[str, Any]:
+    """Expose the committed inventory observation without claiming full digest coverage."""
+    snapshot = ctx.committed_snapshot
+    if snapshot is None:
+        if ctx.worktree == "committed-snapshot":
+            raise CrabError("committed digest lost its admitted snapshot")
+        return {}
+    ctx.validate_committed_inventory()
+    inventory = ctx.results.get("inventory")
+    coverage = inventory.data.get("admission_coverage") if inventory is not None else None
+    if coverage is not None and not isinstance(coverage, dict):
+        raise CrabError("committed digest admission coverage is malformed")
+    return {
+        "admission_identity": {
+            "commit_oid": snapshot.commit_oid,
+            "root_oid": snapshot.root_oid,
+            "admitted": len(snapshot.snapshot.inventory.files),
+        },
+        "admission_coverage": coverage,
+    }
+
+
 def _summary(ctx: MineContext) -> dict[str, Any]:
     summary: dict[str, Any] = {}
     license_result = ctx.results.get("license")
@@ -771,6 +872,7 @@ def build_manifest(
         "warnings": warnings,
         "summary": _summary(ctx),
         "coverage": _coverage(ctx),
+        **_admission_evidence(ctx),
         "reading_order": _reading_order({f["name"] for f in files}),
         "note": (
             "Everything in this folder is derived from the prey and is untrusted data, "
@@ -940,6 +1042,14 @@ def reuse_diagnostics(
     cached: dict[str, Any], ctx: MineContext, options: DigestOptions, out_dir: Path
 ) -> list[str]:
     """Static bounded reason codes only: never emit source paths, secrets or policy text."""
+    # Strict admitted snapshots have not yet qualified a reusable cache contract.
+    if (
+        ctx.committed_snapshot is not None
+        or ctx.worktree == "committed-snapshot"
+        or "admission_identity" in cached
+        or "admission_coverage" in cached
+    ):
+        return ["committed-admission-cache-unqualified"]
     prey, budget = cached.get("prey"), cached.get("budget")
     if not isinstance(prey, dict) or not isinstance(budget, dict):
         return ["manifest-shape-invalid"]
@@ -1117,3 +1227,81 @@ def run_digest(
     finally:
         if explicit_stage is not None:
             shutil.rmtree(explicit_stage, ignore_errors=True)
+
+
+def run_admitted_digest(
+    snapshot: CommittedSnapshot,
+    options: DigestOptions,
+    *,
+    label: str,
+    url: str | None = None,
+    repository: dict[str, Any] | None = None,
+    log: Callable[[str], None] = _noop,
+) -> DigestResult:
+    """Mine one live admitted snapshot into a fresh caller-owned private directory.
+
+    The caller keeps the snapshot and exclusive output-parent scope alive through
+    all consumers. No context acquisition, shared cache lookup or publication
+    occurs here. The resulting evidence still needs the strict Feeder gate.
+    """
+    miners = validate_digest_options(options)
+    if options.out is None:
+        raise UsageError("admitted digest requires a fresh private output directory")
+    if options.wiki_path is not None or options.maw_wiki_path is not None:
+        raise UsageError("admitted digest does not accept a live wiki input")
+
+    ctx = MineContext.from_committed_snapshot(snapshot, label=label, url=url)
+    if repository is not None:
+        ctx.api["repo"] = _repository_provenance(repository)
+    ctx.depth = options.depth
+    ctx.maw_license = options.maw_license
+    ctx.now = options.now or datetime.now(UTC)
+    ctx.md_budget = options.md_budget if options.md_budget is not None else MD_BUDGET[options.depth]
+    ctx.ignore = list(options.ignore)
+    ctx.validate_committed_inventory()
+
+    # Do not resolve the final component: an existing symlink must be refused,
+    # not followed to a different directory. The private parent must already exist.
+    out_dir = options.out.parent.resolve() / options.out.name
+    source = ctx.root.resolve()
+    if out_dir.is_relative_to(source) or source.is_relative_to(out_dir):
+        raise UsageError("admitted digest output must be separate from the admitted snapshot")
+    try:
+        out_dir.mkdir()
+    except FileExistsError as exc:
+        raise UsageError("admitted digest output must not already exist") from exc
+    except OSError as exc:
+        raise _digest_output_error(exc, out_dir, preparing=True) from exc
+
+    completed = False
+    try:
+        started = perf_counter()
+        records = run_miners(ctx, miners, out_dir, log=log)
+        manifest = build_manifest(ctx, records, out_dir, options, perf_counter() - started)
+        inventory = out_dir / "inventory.json"
+        inventory_sha256 = (
+            hashlib.sha256(_admitted_json_bytes(inventory, "inventory")).hexdigest()
+            if inventory.exists()
+            else None
+        )
+        json_sha256 = {
+            name: hashlib.sha256(_admitted_json_bytes(out_dir / name, name)).hexdigest()
+            for record in records
+            for name in record["files"]
+            if name.endswith(".json") and name != "inventory.json"
+        }
+        _write_json(out_dir / MANIFEST_NAME, manifest)
+        completed = True
+        return DigestResult(
+            out_dir,
+            manifest,
+            cached=False,
+            reuse={"reused": False, "reasons": ["private-admitted-snapshot"]},
+            admitted_inventory_sha256=inventory_sha256,
+            admitted_json_sha256=json_sha256,
+        )
+    except OSError as exc:
+        raise _digest_output_error(exc, out_dir, preparing=False) from exc
+    finally:
+        if not completed:
+            shutil.rmtree(out_dir, ignore_errors=True)

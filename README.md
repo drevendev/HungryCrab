@@ -39,8 +39,8 @@ The prey is never executed. Not one line of its text reaches your issues unless 
 it may.
 
 **Status: [latest published release](https://github.com/drevendev/HungryCrab/releases/latest).
-The 0.6.11 reliability patch includes acquisition, novelty and discovery accounting
-repairs and internal Actions evidence checks.** The CLI is available on
+Version 0.6.13 adds paired evidence and complete review to
+[Action Crabbing](docs/action-crabbing.md).** The CLI is available on
 [PyPI](https://pypi.org/project/hungry-crab/).
 Update the CLI and plugins for bounded Windows/Linux acquisition, authenticated notices,
 runtime evidence and source-linked behavior findings (see the [changelog](CHANGELOG.md)).
@@ -61,11 +61,19 @@ maintenance issues to their fixes and checks under the [scope](docs/releases/0.6
 The earlier [0.6.9 release record](docs/releases/0.6.9-candidate.md) covers MIT/path-licence,
 source-reading, evidence-integrity and host-safety fixes.
 The [0.6.11 scope](docs/releases/0.6.11-scope.md) records the released capabilities
-and open checks. The full local Codex and Actions workflow and the independent
-discovery acceptance are tracked for 0.7 in
+and open checks.
+
+**[Action Crabbing](docs/action-crabbing.md)** requires dispatch rights on the
+Hungry Crab workflow. GitHub Actions runs the scripts without a model. The Codex
+session that invoked the eat skill evaluates the returned candidates without
+cloning the prey. The route supports review and a local issue draft only.
+The [pilot](docs/experiments/0.6.12-action-crabbing.md) informs a
+[six-pair replay](docs/experiments/0.6.13-action-crabbing.md) on the same commits.
+The full workflow and independent discovery acceptance are tracked for 0.7 in
 [#585](https://github.com/drevendev/HungryCrab/issues/585) and
 [#540](https://github.com/drevendev/HungryCrab/issues/540). Search remains experimental.
-The latest comparison confirmed zero useful changes in either arm.
+The [latest reported study](https://github.com/drevendev/HungryCrab/issues/540#issuecomment-6860272266)
+left two independent reviews incomplete.
 
 ## The metaphor, in five words
 

@@ -28,6 +28,7 @@ from ..licensing.origin import ContentOrigin
 from ..licensing.policy import apply_maw_policy, nutrient_material
 from ..maw import MawConfig, maw_slug, relationship_for
 from ..memory import learn
+from ..miners import ALL_MINERS
 from ..nutrients import Candidate
 from ..typeutil import as_dict, as_list
 from .candidates import Side, build_candidates
@@ -148,12 +149,109 @@ def compare_digests(
     maw = Side.load(maw_dir, root=maw_root)
     if not opts.allow_partial:
         _refuse_partial(prey, maw, prey_dir, maw_dir)
+    return _compare_loaded_sides(
+        prey,
+        maw,
+        prey_dir=prey_dir,
+        maw_dir=maw_dir,
+        prey_root=prey_root,
+        maw_root=maw_root,
+        prey_objects=prey_objects,
+        opts=opts,
+    )
+
+
+def _require_full_admitted_producers(result: DigestResult) -> None:
+    """A full-profile comparison cannot treat an omitted producer as an empty fact."""
+    records = result.manifest.get("miners")
+    if result.cached or not isinstance(records, list) or len(records) != len(ALL_MINERS):
+        raise CrabError("strict Compare requires the complete admitted producer set")
+    expected_json: set[str] = set()
+    for miner, record in zip(ALL_MINERS, records, strict=True):
+        if not isinstance(record, dict) or record.get("name") != miner.name:
+            raise CrabError("strict Compare requires the complete admitted producer set")
+        if record.get("ok") is not True or record.get("status") != "ok":
+            raise CrabError(f"strict Compare refuses incomplete producer: {miner.name}")
+        if miner.json_file:
+            files = record.get("files")
+            if not isinstance(files, list) or miner.json_file not in files:
+                raise CrabError(f"strict Compare lacks producer artifact: {miner.name}")
+            if miner.json_file != "inventory.json":
+                expected_json.add(miner.json_file)
+    if (
+        result.admitted_inventory_sha256 is None
+        or result.admitted_json_sha256 is None
+        or set(result.admitted_json_sha256) != expected_json
+    ):
+        raise CrabError("strict Compare lacks the complete admitted JSON receipts")
+
+
+def compare_admitted_digests(
+    prey_result: DigestResult,
+    maw_result: DigestResult,
+    *,
+    options: CompareOptions | None = None,
+    admitted_maw_owner: str | None = None,
+    review_leads: Callable[[Side, Side], list[Candidate]] | None = None,
+) -> CompareResult:
+    """Compare original full-profile admitted results, without live roots or meal writes.
+
+    The caller owns both live admitted snapshot scopes and distinct private digest
+    directories, and must verify snapshot admission and final publication separately.
+    Policy and scoring options must already be bound to the admitted maw.
+    Any admitted_maw_owner must come from the caller's verified repository binding,
+    not a digest URL or a mutable worktree origin. Unknown ownership stays unknown.
+    """
+    opts = options or CompareOptions()
+    if opts.allow_partial:
+        raise UsageError("strict Compare does not accept partial digests")
+    if opts.top < 1:
+        raise UsageError("--top must be positive", hint="pass --top N with N >= 1")
+    if prey_result.out_dir.resolve() == maw_result.out_dir.resolve():
+        raise CrabError("strict Compare requires distinct private digest directories")
+    _require_full_admitted_producers(prey_result)
+    _require_full_admitted_producers(maw_result)
+    prey = Side.load_admitted(prey_result)
+    maw = Side.load_admitted(maw_result)
+    return _compare_loaded_sides(
+        prey,
+        maw,
+        prey_dir=prey_result.out_dir,
+        maw_dir=maw_result.out_dir,
+        opts=opts,
+        strict_admitted=True,
+        admitted_maw_owner=admitted_maw_owner,
+        extra=review_leads(prey, maw) if review_leads else None,
+    )
+
+
+def _compare_loaded_sides(
+    prey: Side,
+    maw: Side,
+    *,
+    prey_dir: Path,
+    maw_dir: Path,
+    opts: CompareOptions,
+    prey_root: Path | None = None,
+    maw_root: Path | None = None,
+    prey_objects: Path | None = None,
+    strict_admitted: bool = False,
+    admitted_maw_owner: str | None = None,
+    extra: list[Candidate] | None = None,
+) -> CompareResult:
+    """Compare already loaded sides; the caller owns loading and integrity checks."""
     maw_spdx = opts.maw_license or maw.spdx
     repository = as_dict(as_dict(prey.manifest.get("prey")).get("repository"))
     relationship = Relationship(opts.relationship)
     if opts.maw_config is not None:
         remote = Slug.parse(prey.url) if prey.url else None
-        relationship = relationship_for(remote, opts.maw_config, repository=repository)
+        relationship = relationship_for(
+            remote,
+            opts.maw_config,
+            repository=repository,
+            maw_owner=admitted_maw_owner if strict_admitted else None,
+            infer_maw_owner=not strict_admitted,
+        )
     elif relationship is Relationship.OWN and (
         repository.get("fork") is not False
         or prey.trait("is_fork") is True
@@ -162,6 +260,8 @@ def compare_digests(
         relationship = Relationship.FOREIGN
     verdict = decide(prey.spdx, maw_spdx, relationship=relationship).to_dict()
     verdict["relationship"] = relationship.value
+    if strict_admitted:
+        verdict["admitted_maw_owner"] = admitted_maw_owner
     review = review_reasons(prey.license)
     if review:
         verdict["human_review"] = True
@@ -182,6 +282,11 @@ def compare_digests(
         candidates, facts = build_candidates(projected, maw)
     else:
         candidates = original_candidates
+    if extra:
+        # Additional admitted leads must pass the same rights, hunger and ledger
+        # checks as every ordinary card, including with a projected dependency set.
+        original_candidates = [*original_candidates, *extra]
+        candidates = [*candidates, *extra]
     facts["dependency_scope_exclusions"] = scope_hidden
     now = opts.now or datetime.now(UTC)
     inspected = candidates + [c for c in original_candidates if not any(c is p for p in candidates)]
@@ -232,7 +337,12 @@ def compare_digests(
     candidates, hidden = apply_hunger(candidates, opts.hunger)
     visible_ids = {c.id for c in candidates}
     for candidate in original_candidates:
-        if candidate.category == "deps" and candidate.id not in visible_ids and scope_hidden:
+        if (
+            candidate.category == "deps"
+            and candidate.id not in visible_ids
+            and scope_hidden
+            and not any(item["id"] == candidate.id for item in hidden)
+        ):
             hidden.append(
                 {
                     "id": candidate.id,

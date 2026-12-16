@@ -10,7 +10,13 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import quote
 
-from ..digest import failed_miners, worktree_fingerprint
+from ..digest import (
+    DigestResult,
+    failed_miners,
+    read_admitted_inventory,
+    read_admitted_json,
+    worktree_fingerprint,
+)
 from ..errors import CrabError
 from ..fetch.bounded import run_bounded
 from ..fetch.git import SAFE_CONFIG, GitRunner, git_env, git_executable
@@ -115,6 +121,7 @@ class Side:
     signals: dict[str, Any] = field(default_factory=dict)
     manifest: dict[str, Any] = field(default_factory=dict)
     inventory: dict[str, Any] = field(default_factory=dict)
+    _admitted_paths: frozenset[str] | None = field(default=None, repr=False)
 
     @classmethod
     def load(
@@ -123,7 +130,6 @@ class Side:
         data = {name: _load(digest_dir / file_name) for name, file_name in _DIGEST_FILES.items()}
         manifest = data["manifest"]
         prey = as_dict(manifest.get("prey"))
-        traits = as_dict(data["traits"].get("traits"))
         recorded_root = prey.get("root")
         if objects is not None:
             existing = data["inventory"].get("evidence_files")
@@ -155,6 +161,47 @@ class Side:
                 or worktree_fingerprint(git, side_root) != "clean"
             ):
                 side_root = None
+        return cls._from_data(digest_dir, data, side_root)
+
+    @classmethod
+    def load_admitted(cls, result: DigestResult) -> Side:
+        """Load a private admitted digest without treating its root hint as a capability.
+
+        This binds the selected inventory and producer JSON consumed by Compare.
+        The caller must retain the original producer result, validate admission,
+        and own the private digest output scope. Final publication requires its
+        separate integrity gates.
+        """
+        inventory = read_admitted_inventory(result)
+        paths = inventory.get("evidence_files")
+        lines = inventory.get("evidence_lines")
+        if (
+            not isinstance(paths, list)
+            or any(not isinstance(path, str) or not _evidence_path(path) for path in paths)
+            or len(paths) != len(set(paths))
+            or not isinstance(lines, dict)
+            or set(lines) != set(paths)
+            or any(type(count) is not int or count < 0 for count in lines.values())
+        ):
+            raise CrabError("admitted inventory has invalid selected evidence")
+        data = {
+            name: read_admitted_json(result, file_name)
+            for name, file_name in _DIGEST_FILES.items()
+            if name not in {"inventory", "manifest"}
+        }
+        data["inventory"] = inventory
+        data["manifest"] = result.manifest
+        side = cls._from_data(result.out_dir, data, None)
+        side._admitted_paths = frozenset(paths)
+        return side
+
+    @classmethod
+    def _from_data(
+        cls, digest_dir: Path, data: dict[str, dict[str, Any]], side_root: Path | None
+    ) -> Side:
+        manifest = data["manifest"]
+        prey = as_dict(manifest.get("prey"))
+        traits = as_dict(data["traits"].get("traits"))
         return cls(
             label=str(prey.get("label") or digest_dir.parent.name),
             sha=str(prey.get("sha") or ""),
@@ -212,6 +259,8 @@ class Side:
         return None
 
     def evidence(self, path: str, note: str = "") -> Evidence:
+        if self._admitted_paths is not None and path not in self._admitted_paths:
+            raise CrabError("file evidence is outside the admitted inventory")
         return Evidence(path=path, url=self.blob_url(path), note=note)
 
     def find_files(self, pattern: str, *, limit: int = 3) -> list[str]:
@@ -441,6 +490,28 @@ def uptake_kind(prey: Side, maw: Side, *, stack_bound: bool) -> str:
     return "same_stack" if prey.compatible_ecosystems & maw.compatible_ecosystems else "other_stack"
 
 
+def _lock_gap(prey: Side, maw: Side) -> bool:
+    """Only suggest locking in the ecosystem actually managed on each side."""
+    for lock in as_list(prey.deps.get("lockfiles")):
+        eco = str(as_dict(lock).get("ecosystem"))
+        policy = as_dict(as_dict(maw.deps.get("policies")).get(eco))
+        if eco not in maw.ecosystems or policy.get("lockfiles"):
+            continue
+        if eco != "python":
+            return True
+        if (
+            policy.get("runtime")
+            and policy.get("pinned_ratio") != 1
+            and not any(
+                as_dict(m).get("hash_pins")
+                for m in as_list(maw.deps.get("manifests"))
+                if as_dict(m).get("ecosystem") == eco
+            )
+        ):
+            return True
+    return False
+
+
 def trait_rule_candidates(prey: Side, maw: Side) -> list[Candidate]:
     out: list[Candidate] = []
     for rule in TRAIT_RULES:
@@ -457,6 +528,9 @@ def trait_rule_candidates(prey: Side, maw: Side) -> list[Candidate]:
         if any(not _truthy(maw.trait(name)) for name in rule.needs_maw):
             continue
         if rule.stack_bound and not (prey.compatible_ecosystems & maw.compatible_ecosystems):
+            continue
+        if rule.key == "tooling.lockfile" and not _lock_gap(prey, maw):
+            # A runtime inferred from standalone scripts is not a package manager.
             continue
         out.append(
             Candidate(
@@ -640,6 +714,10 @@ def readme_candidates(prey: Side, maw: Side) -> list[Candidate]:
         return []
     prey_sections = {str(s) for s in as_list(prey.trait("readme_sections"))}
     maw_sections = {str(s) for s in as_list(maw.trait("readme_sections"))}
+    if maw.trait("has_changelog"):
+        maw_sections.add("changelog")
+    if not maw.ecosystems:
+        prey_sections.discard("install")
     missing = sorted(prey_sections - maw_sections)
     out: list[Candidate] = []
     if len(missing) >= 2:
@@ -648,11 +726,11 @@ def readme_candidates(prey: Side, maw: Side) -> list[Candidate]:
                 category="hygiene",
                 origin=ContentOrigin.LICENSED.value,
                 key="hygiene.readme-sections",
-                title=f"README: add {', '.join(missing)} sections",
-                what=f"{prey.label}'s README covers {', '.join(sorted(prey_sections))}",
+                title=f"Check README headings for {', '.join(missing)}",
+                what="Check first-use routes. Heading differences alone do not establish a gap.",
                 prey_state=", ".join(sorted(prey_sections)),
                 maw_state=", ".join(sorted(maw_sections)) or "none",
-                serve_as="pr",
+                serve_as="idea",
                 effort="S",
                 risk="low",
                 value=0.5,

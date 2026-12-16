@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import errno
 import io
 import json
 import os
@@ -136,6 +137,98 @@ def test_request_input_is_written_while_both_response_pipes_are_drained():
     assert result.stderr == b"e" * 60000
 
 
+def test_successful_exit_refuses_incomplete_request_write():
+    # Larger than pipe capacity: the child cannot accept the entire request
+    # without reading, even if its response looks successful.
+    with pytest.raises(BrokenPipeError, match="before the full request was written"):
+        run_bounded(
+            child("import os; os.close(0); print('{}')"),
+            timeout=5,
+            input_data=b"x" * (2 * 1024 * 1024),
+        )
+
+
+def test_failed_exit_preserves_diagnostics_after_incomplete_request_write():
+    result = run_bounded(
+        child("import os,sys; os.close(0); sys.stderr.write('refused'); sys.exit(3)"),
+        timeout=5,
+        input_data=b"x" * (2 * 1024 * 1024),
+    )
+    assert result.returncode == 3
+    assert result.stderr == b"refused"
+
+
+@pytest.mark.parametrize(
+    "platform,error_number,exit_code,operation",
+    [
+        ("win32", errno.EINVAL, 0, "write"),
+        ("win32", errno.EINVAL, 3, "write"),
+        ("linux", errno.EINVAL, 0, "write"),
+        ("win32", errno.EIO, 0, "write"),
+        ("win32", errno.EINVAL, 0, "close"),
+    ],
+)
+def test_injected_stdin_error_preserves_fail_closed_contract(
+    monkeypatch, platform, error_number, exit_code, operation
+):
+    real_spawn = bounded.subprocess.Popen
+    failure = OSError(error_number, "synthetic stdin failure")
+    pending_sizes = []
+
+    def spawn(*args, **kwargs):
+        proc = real_spawn(*args, **kwargs)
+        original = proc.stdin
+        assert original is not None
+
+        class Sink:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *exc):
+                original.close()
+                if operation == "close":
+                    raise failure
+
+            def write(self, data):
+                pending_sizes.append(len(data))
+                if operation == "write":
+                    if len(pending_sizes) == 1:
+                        return 1  # Model a short write before the error.
+                    raise failure
+                return len(data)
+
+        proc.stdin = Sink()
+        return proc
+
+    monkeypatch.setattr(bounded, "sys", Mock(platform=platform))
+    monkeypatch.setattr(bounded.subprocess, "Popen", spawn)
+    command = child(f"import sys; sys.stderr.write('refused'); sys.exit({exit_code})")
+    if platform == "win32" and error_number == errno.EINVAL and operation == "write":
+        if exit_code == 0:
+            with pytest.raises(BrokenPipeError, match="before the full request was written") as exc:
+                run_bounded(command, timeout=5, input_data=b"abc")
+            assert exc.value.__cause__ is failure
+        else:
+            result = run_bounded(command, timeout=5, input_data=b"abc")
+            assert result.returncode == exit_code
+            assert result.stderr == b"refused"
+    else:
+        with pytest.raises(OSError) as exc:
+            run_bounded(command, timeout=5, input_data=b"abc")
+        assert exc.value is failure
+    assert pending_sizes == ([3, 2] if operation == "write" else [3])
+
+
+def test_empty_request_is_a_complete_write():
+    result = run_bounded(
+        child("import sys; sys.stdout.buffer.write(str(len(sys.stdin.buffer.read())).encode())"),
+        timeout=5,
+        input_data=b"",
+    )
+    assert result.returncode == 0
+    assert result.stdout == b"0"
+
+
 def test_deadline_covers_a_child_that_never_consumes_request_input():
     started = time.monotonic()
     with pytest.raises(subprocess.TimeoutExpired):
@@ -232,6 +325,17 @@ def test_graphql_bounds_both_pipes_before_buffering_the_response(monkeypatch, st
     monkeypatch.setattr(github, "MAX_STDERR_BYTES", 32)
     with pytest.raises(ExternalCommandError, match=f"gh {stream} exceeds"):
         GitHubClient(timeout=5).graphql("query Q { viewer { login } }", {})
+
+
+def test_graphql_refuses_success_after_incomplete_request_write(monkeypatch):
+    calls = install_fake_gh(monkeypatch, "import os; os.close(0); print('{\"data\":{}}')")
+    with pytest.raises(ExternalCommandError, match="before the full request was written"):
+        GitHubClient(timeout=5).graphql(
+            "query Q($name: String!) { viewer { login } }",
+            {"name": "x" * (2 * 1024 * 1024)},
+        )
+    assert len(calls) == 1
+    assert len(calls[0][1]["input_data"]) > 2 * 1024 * 1024
 
 
 def test_graphql_request_variables_round_trip_through_stdin(monkeypatch):

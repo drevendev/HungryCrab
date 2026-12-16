@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -44,6 +45,7 @@ def pair(
     header: str = "",
     now: datetime | None = None,
     ignored_policy: bool = False,
+    prepare_maw: Callable[[Path], None] | None = None,
 ) -> tuple[Path, Path, Path, dict[str, Any]]:
     donor = repository(
         tmp_path / "donor",
@@ -61,6 +63,8 @@ def pair(
     if ignored_policy:
         maw_files[".gitignore"] = ".crab.yml\n"
     maw = repository(tmp_path / "maw", maw_files)
+    if prepare_maw is not None:
+        prepare_maw(maw)
     result, _, _, _ = compare_for_maw(
         Target(path=donor),
         maw,

@@ -26,7 +26,8 @@ Track C · Forks                                        F0 ─ F1 ─ F2
 | 0.6 | Everywhere | MCP server (`crab_digest`, `crab_menu`), PyPI package, `npx skills add`, docs for Codex/Cursor, `crab report` (HTML report of a digest) | Released as **0.6.0**, a limited stable analysis scope: local stdio MCP, portable skills, source/wheel installation and HTML reports, with Windows/Linux protocol and install checks in CI. The package is on PyPI as `hungry-crab` from 0.6.1, published from CI from 0.6.2. GUI-host meals and the earlier live criteria are post-release work by explicit owner decision. See [Everywhere](../everywhere.md). |
 | 1.0 | Stable | stable schemas (`nutrient`, `manifest`, `.crab.yml`), semver guarantees, ledger migrations, a set of 50 license test repositories, public benchmarks | schemas frozen, changelog and release automation — on the crab itself |
 
-Released: **0.6.11** (2026-11-29), a reliability patch, after **0.6.10** (2026-11-04),
+Released: **0.6.13** (2026-12-14), after **0.6.12** (2026-12-14),
+**0.6.11** (2026-11-29), **0.6.10** (2026-11-04),
 **0.6.9** (2026-11-03), **0.6.8** and **0.6.7** (2026-10-28), **0.6.6** (2026-10-26),
 **0.6.5** and **0.6.4** (2026-10-25), **0.6.3** and **0.6.2** (2026-10-23),
 and **0.6.1** (2026-10-22),
@@ -57,11 +58,19 @@ described in the [release scope](../releases/0.6.11-scope.md). Artifact-only
 admission and the full hosted-to-local handoff remain open in
 [#684](https://github.com/drevendev/HungryCrab/issues/684) and
 [#686](https://github.com/drevendev/HungryCrab/issues/686).
+
+**0.6.12** adds a [fixed-pair Action Crabbing workflow](../action-crabbing.md).
+Actions runs deterministic analysis without a model. The invoking Codex session
+reviews the verified menu and prepares an optional local draft. The
+[pilot](../experiments/0.6.12-action-crabbing.md) measures the handoff and
+records which suggestions the user can act on.
+
 Complete search, verification and replanning, including comparative acceptance,
 are tracked for **0.7** in [#585](https://github.com/drevendev/HungryCrab/issues/585) and
 [#540](https://github.com/drevendev/HungryCrab/issues/540).
-The [latest comparison](../experiments/release-069-breadth-qualification.md)
-confirmed zero useful changes in either arm. Search remains experimental.
+The [0.6.9 breadth comparison](../experiments/release-069-breadth-qualification.md)
+confirmed zero useful changes in either arm. A [later study](https://github.com/drevendev/HungryCrab/issues/540#issuecomment-6860272266)
+completed four of six independent reviews. Search remains experimental.
 
 The **0.6.8** discovery/recovery patch packages #494 and the #497–#500 review
 repairs. The verified release commit precedes the reopened 0.6.9.dev0 commit;
