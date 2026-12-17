@@ -160,7 +160,122 @@ jobs:
         with:
           python-version: ${{ matrix.python }}
       - run: uv sync --locked --all-extras
-      - run: uv run pytest tests/test_discovery_operations.py tests/test_discovery_usage.py tests/test_discovery_deadlines.py tests/test_discovery_review_regressions.py tests/test_discovery_full_review.py tests/test_release_069_discovery.py tests/test_research_cycle.py::test_second_need_preserves_first_registered_menu -q
+      - name: Run both discovery shards and verify inventory
+        shell: python
+        env:
+          DISCOVERY_DIR: ${{ runner.temp }}/discovery-shards
+        run: |
+          import concurrent.futures
+          import os
+          import pathlib
+          import subprocess
+          import time
+          import xml.etree.ElementTree as ET
+
+          root = pathlib.Path(os.environ["DISCOVERY_DIR"])
+          root.mkdir(parents=True, exist_ok=True)
+          groups = [
+              ["tests/test_release_069_discovery.py"],
+              [
+                  "tests/test_discovery_operations.py",
+                  "tests/test_discovery_usage.py",
+                  "tests/test_discovery_deadlines.py",
+                  "tests/test_discovery_review_regressions.py",
+                  "tests/test_discovery_full_review.py",
+                  "tests/test_research_cycle.py::test_second_need_preserves_first_registered_menu",
+              ],
+          ]
+          selectors = [selector for group in groups for selector in group]
+          modules = [selector.split("::", 1)[0] for selector in selectors]
+          stems = {pathlib.Path(module).stem: module for module in modules}
+
+          def matches(node, selector):
+              return node == selector or node.startswith(selector + "::") or (
+                  "::" in selector and node.startswith(selector + "[")
+              )
+
+          def isolated_env(label):
+              env = os.environ.copy()
+              env["CRAB_CACHE_DIR"] = str(root / (label + "-cache"))
+              return env
+
+          base = ["uv", "run", "--no-sync", "python", "-m", "pytest", "-p", "no:cacheprovider"]
+          collected = subprocess.run(
+              base + ["--collect-only", "-q", *selectors],
+              capture_output=True, text=True, encoding="utf-8", errors="replace",
+              env=isolated_env("collection"),
+          )
+          collection_log = collected.stdout + "\n" + collected.stderr
+          (root / "collection.txt").write_text(collection_log, encoding="utf-8")
+          if collected.returncode:
+              print(collection_log, flush=True)
+          collected.check_returncode()
+          ids = [
+              line.strip() for line in collected.stdout.splitlines()
+              if any(matches(line.strip(), selector) for selector in selectors)
+          ]
+          if len(ids) != len(set(ids)) or not all(
+              any(matches(node, selector) for node in ids) for selector in selectors
+          ):
+              raise RuntimeError("Empty selector or duplicate test IDs in collection")
+          expected = [
+              {node for node in ids if any(matches(node, selector) for selector in group)}
+              for group in groups
+          ]
+          if expected[0] & expected[1] or expected[0] | expected[1] != set(ids):
+              raise RuntimeError("Discovery groups must be a disjoint complete partition")
+
+          def invoke(index, group):
+              label = f"shard-{index}"
+              report = root / (label + ".xml")
+              started = time.perf_counter()
+              proc = subprocess.run(
+                  base + ["-q", "--basetemp", str(root / (label + "-tmp")),
+                          "--junitxml", str(report), *group],
+                  capture_output=True, text=True, encoding="utf-8", errors="replace",
+                  env=isolated_env(label),
+              )
+              log = proc.stdout + "\n" + proc.stderr
+              (root / (label + ".log")).write_text(log, encoding="utf-8")
+              return index, proc.returncode, report, log, time.perf_counter() - started
+
+          started = time.perf_counter()
+          with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+              futures = [pool.submit(invoke, i, group) for i, group in enumerate(groups)]
+              results = [future.result() for future in futures]
+
+          errors = []
+          all_cases = []
+          for index, code, report, log, elapsed in results:
+              print(f"Shard {index}: exit={code}, elapsed={elapsed:.2f}s\n{log}", flush=True)
+              if code:
+                  errors.append(f"Shard {index}: pytest exited {code}")
+              if not report.is_file():
+                  errors.append(f"Shard {index}: missing JUnit report")
+                  continue
+              cases = []
+              for item in ET.parse(report).iter("testcase"):
+                  module = stems[item.attrib["classname"].split(".")[-1]]
+                  cases.append(module + "::" + item.attrib["name"])
+                  if item.find("failure") is not None or item.find("error") is not None:
+                      errors.append(f"Shard {index}: failed case {cases[-1]}")
+              if len(cases) != len(expected[index]) or set(cases) != expected[index]:
+                  errors.append(f"Shard {index}: test inventory mismatch")
+              all_cases.extend(cases)
+          if len(all_cases) != len(ids) or set(all_cases) != set(ids):
+              errors.append("Combined shard inventory mismatch")
+          print(f"Discovery: {len(all_cases)}/{len(ids)} cases; wall={time.perf_counter()-started:.2f}s")
+          if errors:
+              raise RuntimeError("; ".join(errors))
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: discovery-shards-${{ matrix.os }}-py${{ matrix.python }}
+          path: |
+            ${{ runner.temp }}/discovery-shards/*.txt
+            ${{ runner.temp }}/discovery-shards/*.log
+            ${{ runner.temp }}/discovery-shards/*.xml
+          if-no-files-found: warn
   acquisition-quota:
     name: Hard acquisition quota (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
