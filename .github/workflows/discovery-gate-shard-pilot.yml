@@ -1,0 +1,143 @@
+name: Complete discovery gate shard pilot 793
+
+on:
+  push:
+    branches: [crabby/discovery-gate-shard-pilot-793]
+
+permissions:
+  contents: read
+
+jobs:
+  paired:
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+        python: ['3.11', '3.14']
+    env:
+      PYTHONIOENCODING: utf-8
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          python-version: "${{ matrix.python }}"
+      - run: uv sync --locked --all-extras
+      - name: Compare one and two pytest processes on the same runner
+        shell: python
+        env:
+          PILOT_DIR: ${{ runner.temp }}/discovery-gate-shard-793
+        run: |
+          import concurrent.futures
+          import datetime
+          import json
+          import os
+          import pathlib
+          import subprocess
+          import time
+          import xml.etree.ElementTree as ET
+
+          root = pathlib.Path(os.environ["PILOT_DIR"])
+          root.mkdir(parents=True, exist_ok=True)
+          selectors = [
+              "tests/test_discovery_operations.py",
+              "tests/test_discovery_usage.py",
+              "tests/test_discovery_deadlines.py",
+              "tests/test_discovery_review_regressions.py",
+              "tests/test_discovery_full_review.py",
+              "tests/test_release_069_discovery.py",
+              "tests/test_research_cycle.py::test_second_need_preserves_first_registered_menu",
+          ]
+          groups = [[selectors[5]], [s for s in selectors if s != selectors[5]]]
+          modules = [s.split("::", 1)[0] for s in selectors]
+          stems = {pathlib.Path(m).stem: m for m in modules}
+
+          def matches(node, selector):
+              return node == selector or node.startswith(selector + "::") or (
+                  "::" in selector and node.startswith(selector + "[")
+              )
+
+          def isolated_env(label):
+              env = os.environ.copy()
+              env["CRAB_CACHE_DIR"] = str(root / (label + "-cache"))
+              return env
+          base = ["uv", "run", "--no-sync", "python", "-m", "pytest", "-p", "no:cacheprovider"]
+          collected = subprocess.run(base + ["--collect-only", "-q", *selectors],
+                                     capture_output=True, text=True, encoding="utf-8", errors="replace", env=isolated_env("collection"), check=True)
+          ids = [line.strip() for line in collected.stdout.splitlines()
+                 if any(matches(line.strip(), s) for s in selectors)]
+          (root / "collection.txt").write_text(collected.stdout, encoding="utf-8")
+          if len(ids) != 105 or len(ids) != len(set(ids)) or not all(any(matches(n, s) for n in ids) for s in selectors):
+              raise RuntimeError(f"Unexpected collection: {ids!r}")
+
+          def day():
+              return datetime.datetime.now(datetime.timezone.utc).date().isoformat()
+
+          def invoke(label, selected):
+              nodes = [n for n in ids if any(matches(n, s) for s in selected)]
+              report = root / (label + ".xml")
+              started = time.perf_counter()
+              proc = subprocess.run(
+                  base + ["-q", "--durations=0", "--durations-min=0",
+                          "--basetemp", str(root / (label + "-tmp")),
+                          "--junitxml", str(report), *selected],
+                  capture_output=True, text=True, encoding="utf-8", errors="replace",
+                  env=isolated_env(label),
+              )
+              elapsed = time.perf_counter() - started
+              (root / (label + ".log")).write_text(proc.stdout + "\n" + proc.stderr,
+                                                   encoding="utf-8")
+              if proc.returncode or not report.is_file():
+                  raise RuntimeError(f"{label} failed, exit={proc.returncode}")
+              cases = []
+              for item in ET.parse(report).iter("testcase"):
+                  state = next((kind for kind in ("failure", "error", "skipped")
+                                if item.find(kind) is not None), "passed")
+                  module = stems[item.attrib["classname"].split(".")[-1]]
+                  cases.append((module + "::" + item.attrib["name"], state))
+              expected = set(nodes)
+              actual = {node for node, _ in cases}
+              if len(cases) != len(nodes) or actual != expected:
+                  raise RuntimeError(f"{label} node mismatch: {cases!r}")
+              if any(state != "passed" for _, state in cases):
+                  raise RuntimeError(f"{label} non-pass: {cases!r}")
+              return {"label": label, "seconds": elapsed, "cases": sorted(cases)}
+
+          runs = []
+          initial_day = day()
+          for index, mode in enumerate(("serial", "parallel", "parallel", "serial")):
+              prefix = f"{index}-{mode}"
+              started = time.perf_counter()
+              if mode == "serial":
+                  shards = [invoke(prefix, selectors)]
+              else:
+                  with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+                      futures = [pool.submit(invoke, f"{prefix}-{n}", groups[n])
+                                 for n in range(2)]
+                      shards = [future.result() for future in futures]
+              elapsed = time.perf_counter() - started
+              cases = sorted(case for shard in shards for case in shard["cases"])
+              if len(cases) != len(ids) or {node for node, _ in cases} != set(ids):
+                  raise RuntimeError("Missing or repeated cases")
+              if runs and cases != runs[0]["cases"]:
+                  raise RuntimeError("Serial/parallel outcome mismatch")
+              runs.append({"mode": mode, "wall_seconds": elapsed,
+                           "worker_seconds": sum(s["seconds"] for s in shards),
+                           "cases": cases, "shards": shards, "utc_day": day()})
+              (root / "summary.json").write_text(json.dumps(runs, indent=2), encoding="utf-8")
+              print(json.dumps(runs[-1]), flush=True)
+              if day() != initial_day:
+                  raise RuntimeError("UTC boundary crossed; measurement invalid")
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: discovery-gate-shard-793-${{ matrix.os }}-py${{ matrix.python }}
+          path: |
+            ${{ runner.temp }}/discovery-gate-shard-793/*.txt
+            ${{ runner.temp }}/discovery-gate-shard-793/*.log
+            ${{ runner.temp }}/discovery-gate-shard-793/*.xml
+            ${{ runner.temp }}/discovery-gate-shard-793/*.json
+          if-no-files-found: warn
