@@ -62,9 +62,7 @@ def service_templates(tmp_path_factory: pytest.TempPathFactory) -> tuple[Path, P
     return _donor(root / "donor"), _maw(root / "maw")
 
 
-def service_pair(
-    tmp_path: Path, service_templates: tuple[Path, Path] | None = None
-) -> ServicePair:
+def service_pair(tmp_path: Path, service_templates: tuple[Path, Path] | None = None) -> ServicePair:
     """Build an isolated pair; callers outside this module retain baseline behavior."""
     if service_templates is None:
         donor = _donor(tmp_path / "donor")
