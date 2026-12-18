@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import os
+import shutil
 import time
 from datetime import UTC, datetime, tzinfo
 from pathlib import Path
@@ -31,25 +33,53 @@ def snapshot_day(monkeypatch: pytest.MonkeyPatch) -> list[datetime]:
     return current
 
 
-def service_pair(tmp_path: Path) -> tuple[AnalysisService, Path, Path]:
-    donor = repository(
-        tmp_path / "donor",
+ServicePair = tuple[AnalysisService, Path, Path]
+
+
+def _donor(root: Path) -> Path:
+    return repository(
+        root,
         {
             "app.py": "pass\n",
             ".github/dependabot.yml": "version: 2\nupdates: []\n",
             ".editorconfig": "root = true\n",
         },
     )
+
+
+def _maw(root: Path) -> Path:
+    return repository(root, {"app.py": "pass\n", ".crab.yml": "ledger: none\n"})
+
+
+@pytest.fixture(scope="session")
+def service_templates(tmp_path_factory: pytest.TempPathFactory) -> tuple[Path, Path] | None:
+    mode = os.environ.get("CRAB_MCP_FIXTURE_MODE", "baseline")
+    if mode == "baseline":
+        return None
+    if mode != "copy":
+        pytest.fail(f"Unknown CRAB_MCP_FIXTURE_MODE: {mode}")
+    root = tmp_path_factory.mktemp("mcp-source-templates")
+    return _donor(root / "donor"), _maw(root / "maw")
+
+
+@pytest.fixture
+def service_pair(tmp_path: Path, service_templates: tuple[Path, Path] | None) -> ServicePair:
+    if service_templates is None:
+        donor = _donor(tmp_path / "donor")
+    else:
+        donor = shutil.copytree(service_templates[0], tmp_path / "donor")
     shallow = tmp_path / "shallow"
     git(tmp_path, "clone", "--depth", "1", donor.as_uri(), str(shallow))
-    maw = repository(tmp_path / "maw", {"app.py": "pass\n", ".crab.yml": "ledger: none\n"})
+    if service_templates is None:
+        maw = _maw(tmp_path / "maw")
+    else:
+        maw = shutil.copytree(service_templates[1], tmp_path / "maw")
     return AnalysisService([shallow, maw], tmp_path / "cache"), shallow, maw
 
-
 def test_shallow_pages_use_one_analysis_and_preserve_sources(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    service_pair: ServicePair, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    service, prey, maw = service_pair(tmp_path)
+    service, prey, maw = service_pair
     miners, compares = 0, 0
     original = digest_module.run_miners
     original_compare = mcp_service.compare_for_maw
@@ -83,9 +113,9 @@ def test_shallow_pages_use_one_analysis_and_preserve_sources(
     "change", ["source", "policy", "receiving", "detached", "refs", "shallow", "expired", "corrupt"]
 )
 def test_changed_inputs_refuse_continuation_and_rebuild_from_zero(
-    tmp_path: Path, change: str
+    service_pair: ServicePair, change: str
 ) -> None:
-    service, prey, maw = service_pair(tmp_path)
+    service, prey, maw = service_pair
     first = service.menu(str(prey), str(maw), limit=1)
     if change == "source":
         (prey / "app.py").write_text("pass # changed\n", encoding="utf-8")
@@ -114,9 +144,9 @@ def test_changed_inputs_refuse_continuation_and_rebuild_from_zero(
 
 
 def test_digest_pages_reuse_snapshot_and_keep_shallow_truth(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    service_pair: ServicePair, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    service, prey, _ = service_pair(tmp_path)
+    service, prey, _ = service_pair
     first = service.digest(str(prey))
     saved = next(iter(service.snapshots.entries.values()), None)
     observations: list[str] = []
@@ -168,9 +198,9 @@ def test_digest_pages_reuse_snapshot_and_keep_shallow_truth(
 
 
 def test_utc_day_change_refuses_continuation_and_requires_restart(
-    tmp_path: Path, snapshot_day: list[datetime]
+    service_pair: ServicePair, snapshot_day: list[datetime]
 ) -> None:
-    service, prey, _ = service_pair(tmp_path)
+    service, prey, _ = service_pair
     first = service.digest(str(prey))
     assert service.snapshots.counters["analyses"] == 1
     assert service.digest(str(prey), page="inventory.md")["snapshot"]["reused"]
@@ -188,11 +218,11 @@ def test_utc_day_change_refuses_continuation_and_requires_restart(
     assert service.digest(str(prey), page="inventory.md")["snapshot"]["reused"]
 
 
-def test_ledger_vote_invalidates_snapshot_without_counting_a_read_timestamp(tmp_path: Path) -> None:
+def test_ledger_vote_invalidates_snapshot_without_counting_a_read_timestamp(service_pair: ServicePair) -> None:
     from hungry_crab.ledger import Ledger
     from hungry_crab.nutrients import Candidate
 
-    service, prey, maw = service_pair(tmp_path)
+    service, prey, maw = service_pair
     (maw / ".crab.yml").write_text("ledger: repo\n", encoding="utf-8")
     (maw / ".gitignore").write_text(".crab/\n", encoding="utf-8")
     git(maw, "add", ".crab.yml", ".gitignore")
@@ -209,8 +239,8 @@ def test_ledger_vote_invalidates_snapshot_without_counting_a_read_timestamp(tmp_
     assert service.menu(str(prey), str(maw))["total"] == first["total"] - 1
 
 
-def test_category_filter_reuses_analysis_and_eviction_requires_restart(tmp_path: Path) -> None:
-    service, prey, maw = service_pair(tmp_path)
+def test_category_filter_reuses_analysis_and_eviction_requires_restart(service_pair: ServicePair) -> None:
+    service, prey, maw = service_pair
     first = service.menu(str(prey), str(maw), limit=1)
     filtered = service.menu(str(prey), str(maw), category=first["candidates"][0]["category"])
     assert filtered["snapshot"]["reused"]
@@ -221,8 +251,8 @@ def test_category_filter_reuses_analysis_and_eviction_requires_restart(tmp_path:
         service.menu(str(prey), str(maw), offset=1)
 
 
-def test_evicted_digest_page_cannot_silently_start_another_snapshot(tmp_path: Path) -> None:
-    service, prey, maw = service_pair(tmp_path)
+def test_evicted_digest_page_cannot_silently_start_another_snapshot(service_pair: ServicePair) -> None:
+    service, prey, maw = service_pair
     service.snapshots.capacity = 1
     service.digest(str(prey))
     service.menu(str(prey), str(maw))
@@ -236,9 +266,9 @@ def test_evicted_digest_page_cannot_silently_start_another_snapshot(tmp_path: Pa
 
 
 def test_receiving_edit_during_hit_validation_refuses_continuation(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    service_pair: ServicePair, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    service, prey, maw = service_pair(tmp_path)
+    service, prey, maw = service_pair
     service.menu(str(prey), str(maw), limit=1)
     original = mcp_snapshot.evidence_identity
 
