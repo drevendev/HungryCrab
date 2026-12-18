@@ -21,7 +21,6 @@ jobs:
         python: ["3.11", "3.14"]
     env:
       PYTHONIOENCODING: utf-8
-      MCP_EXPERIMENT_DIR: ${{ runner.temp }}/mcp-fixture-experiment
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -31,6 +30,8 @@ jobs:
           python-version: ${{ matrix.python }}
       - run: uv sync --locked --all-extras
       - name: Compare original and copied fixtures on the same runner
+        env:
+          MCP_EXPERIMENT_DIR: ${{ runner.temp }}/mcp-fixture-experiment
         shell: python
         run: |
           import os
