@@ -76,6 +76,7 @@ def service_pair(tmp_path: Path, service_templates: tuple[Path, Path] | None) ->
         maw = shutil.copytree(service_templates[1], tmp_path / "maw")
     return AnalysisService([shallow, maw], tmp_path / "cache"), shallow, maw
 
+
 def test_shallow_pages_use_one_analysis_and_preserve_sources(
     service_pair: ServicePair, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -218,7 +219,9 @@ def test_utc_day_change_refuses_continuation_and_requires_restart(
     assert service.digest(str(prey), page="inventory.md")["snapshot"]["reused"]
 
 
-def test_ledger_vote_invalidates_snapshot_without_counting_a_read_timestamp(service_pair: ServicePair) -> None:
+def test_ledger_vote_invalidates_snapshot_without_counting_a_read_timestamp(
+    service_pair: ServicePair,
+) -> None:
     from hungry_crab.ledger import Ledger
     from hungry_crab.nutrients import Candidate
 
@@ -239,7 +242,9 @@ def test_ledger_vote_invalidates_snapshot_without_counting_a_read_timestamp(serv
     assert service.menu(str(prey), str(maw))["total"] == first["total"] - 1
 
 
-def test_category_filter_reuses_analysis_and_eviction_requires_restart(service_pair: ServicePair) -> None:
+def test_category_filter_reuses_analysis_and_eviction_requires_restart(
+    service_pair: ServicePair,
+) -> None:
     service, prey, maw = service_pair
     first = service.menu(str(prey), str(maw), limit=1)
     filtered = service.menu(str(prey), str(maw), category=first["candidates"][0]["category"])
@@ -251,7 +256,9 @@ def test_category_filter_reuses_analysis_and_eviction_requires_restart(service_p
         service.menu(str(prey), str(maw), offset=1)
 
 
-def test_evicted_digest_page_cannot_silently_start_another_snapshot(service_pair: ServicePair) -> None:
+def test_evicted_digest_page_cannot_silently_start_another_snapshot(
+    service_pair: ServicePair,
+) -> None:
     service, prey, maw = service_pair
     service.snapshots.capacity = 1
     service.digest(str(prey))
