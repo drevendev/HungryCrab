@@ -1,0 +1,84 @@
+name: MCP fixture experiment
+
+on:
+  pull_request:
+    paths:
+      - tests/test_mcp_snapshots.py
+      - .github/workflows/mcp-fixture-experiment.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  paired-fixture-timing:
+    name: MCP paired fixture timing (Windows, Python ${{ matrix.python }})
+    runs-on: windows-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.11", "3.14"]
+    env:
+      PYTHONIOENCODING: utf-8
+      MCP_EXPERIMENT_DIR: ${{ runner.temp }}/mcp-fixture-experiment
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          python-version: ${{ matrix.python }}
+      - run: uv sync --locked --all-extras
+      - name: Compare original and copied fixtures on the same runner
+        shell: python
+        run: |
+          import os
+          import pathlib
+          import statistics
+          import subprocess
+          import time
+          import xml.etree.ElementTree as ET
+
+          root = pathlib.Path(os.environ["MCP_EXPERIMENT_DIR"])
+          root.mkdir(parents=True, exist_ok=False)
+          observations = {"baseline": [], "copy": []}
+          expected = None
+          failures = []
+          for index, mode in enumerate(("baseline", "copy", "copy", "baseline")):
+              env = dict(os.environ, CRAB_MCP_FIXTURE_MODE=mode)
+              report = root / f"arm-{index}.xml"
+              command = [
+                  "uv", "run", "--no-sync", "python", "-m", "pytest",
+                  "-p", "no:cacheprovider", "-q", "--durations=0",
+                  "--durations-min=0", "--basetemp", str(root / f"tmp-{index}"),
+                  "--junitxml", str(report), "tests/test_mcp_snapshots.py",
+              ]
+              start = time.perf_counter()
+              proc = subprocess.run(command, env=env, check=False)
+              elapsed = time.perf_counter() - start
+              observations[mode].append(elapsed)
+              print(f"ARM {index} {mode}: {elapsed:.3f}s exit={proc.returncode}", flush=True)
+              if proc.returncode != 0 or not report.is_file():
+                  failures.append(f"arm {index}: pytest failed or report missing")
+                  continue
+              cases = ET.parse(report).getroot().findall(".//testcase")
+              outcomes = [
+                  (case.get("classname"), case.get("name"),
+                   tuple(child.tag for child in case if child.tag in {"failure", "error", "skipped"}))
+                  for case in cases
+              ]
+              keys = {(item[0], item[1]) for item in outcomes}
+              if len(cases) != 15 or len(keys) != len(cases) or any(item[2] for item in outcomes):
+                  failures.append(f"arm {index}: invalid inventory or nonpassing outcome")
+              inventory = sorted(outcomes)
+              if expected is None:
+                  expected = inventory
+              elif inventory != expected:
+                  failures.append(f"arm {index}: inventory/outcome parity failed")
+          for mode, samples in observations.items():
+              print(f"{mode}: {samples}; median={statistics.median(samples):.3f}s")
+          if failures:
+              raise RuntimeError("; ".join(failures))
+          print("All 60 test executions passed; exact inventory/outcome parity.")
+          print("Timing is experimental, not an adoption threshold or full-CI speedup.")
