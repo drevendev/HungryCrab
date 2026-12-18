@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import shutil
 from pathlib import Path
 from typing import Any
@@ -255,12 +256,23 @@ def test_scoped_pr_allows_its_exact_prepared_tracked_implementation(
             git(maw, "commit", "-m", "test: owned tracked maintainer input")
             note.write_text("maintainer baseline\n", encoding="utf-8")
 
-    # Observe the actual prepared baseline once; the discarded clean meal was
-    # never consumed by these publication controls.
-    initial, donor, maw, finding = pair(tmp_path, hunger="true", prepare_maw=prepare_maw)
-    directory = exploration.initialize(
-        initial.parent.parent, {**PLAN, "novelty_scope": scope_plan(maw)}, maw=maw
+    def scoped_plan(root: Path) -> dict[str, Any]:
+        return {**PLAN, "novelty_scope": scope_plan(root)}
+
+    # Only the experimental arm skips the unused unscoped snapshot.
+    direct_scoped = os.environ.get("CRAB_NOVELTY_FIXTURE_MODE") == "direct"
+    initial, donor, maw, finding = pair(
+        tmp_path,
+        hunger="true",
+        prepare_maw=prepare_maw,
+        plan_factory=scoped_plan if direct_scoped else None,
     )
+    directory = (
+        initial
+        if direct_scoped
+        else exploration.initialize(initial.parent.parent, scoped_plan(maw), maw=maw)
+    )
+    assert len(list(directory.parent.glob("*/snapshot.json"))) == (1 if direct_scoped else 2)
     finding["source_behavior"] = "reads bounded chunks"
     card = exploration.register(directory, finding, source_repo=donor)["record"]["card"]
     meal = directory.parent.parent
