@@ -62,8 +62,10 @@ def service_templates(tmp_path_factory: pytest.TempPathFactory) -> tuple[Path, P
     return _donor(root / "donor"), _maw(root / "maw")
 
 
-@pytest.fixture
-def service_pair(tmp_path: Path, service_templates: tuple[Path, Path] | None) -> ServicePair:
+def service_pair(
+    tmp_path: Path, service_templates: tuple[Path, Path] | None = None
+) -> ServicePair:
+    """Build an isolated pair; callers outside this module retain baseline behavior."""
     if service_templates is None:
         donor = _donor(tmp_path / "donor")
     else:
@@ -75,6 +77,13 @@ def service_pair(tmp_path: Path, service_templates: tuple[Path, Path] | None) ->
     else:
         maw = shutil.copytree(service_templates[1], tmp_path / "maw")
     return AnalysisService([shallow, maw], tmp_path / "cache"), shallow, maw
+
+
+@pytest.fixture(name="service_pair")
+def _service_pair_fixture(
+    tmp_path: Path, service_templates: tuple[Path, Path] | None
+) -> ServicePair:
+    return service_pair(tmp_path, service_templates)
 
 
 def test_shallow_pages_use_one_analysis_and_preserve_sources(
