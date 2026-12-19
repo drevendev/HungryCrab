@@ -1,0 +1,123 @@
+name: Novelty direct-scoped fixture experiment
+
+on:
+  pull_request:
+    paths:
+      - tests/test_novelty_publication.py
+      - tests/test_exploration.py
+      - .github/workflows/novelty-direct-scoped-experiment.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  paired-fixture-timing:
+    name: Novelty paired fixture timing (Windows, Python ${{ matrix.python }})
+    runs-on: windows-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.11", "3.14"]
+    env:
+      PYTHONIOENCODING: utf-8
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          python-version: ${{ matrix.python }}
+      - run: uv sync --locked --all-extras
+      - name: Compare original and direct scoped initialization on the same runner
+        env:
+          NOVELTY_EXPERIMENT_DIR: ${{ runner.temp }}/novelty-direct-scoped-experiment
+        shell: python
+        run: |
+          import os
+          import pathlib
+          import statistics
+          import subprocess
+          import time
+          import xml.etree.ElementTree as ET
+
+          root = pathlib.Path(os.environ["NOVELTY_EXPERIMENT_DIR"])
+          root.mkdir(parents=True, exist_ok=False)
+          observations = {"baseline": [], "direct": []}
+          git_calls = {"baseline": [], "direct": []}
+          runner_code = "\n".join([
+              "import os, pathlib, sys",
+              "from unittest.mock import patch",
+              "import pytest",
+              "from hungry_crab.fetch.git import GitRunner",
+              "original = GitRunner.run",
+              "calls = 0",
+              "def counted(self, *args, **kwargs):",
+              "    global calls",
+              "    calls += 1",
+              "    return original(self, *args, **kwargs)",
+              "with patch.object(GitRunner, 'run', counted):",
+              "    result = pytest.main(sys.argv[1:])",
+              "pathlib.Path(os.environ['NOVELTY_GIT_COUNT']).write_text(str(calls), encoding='utf-8')",
+              "raise SystemExit(result)",
+          ])
+          expected = None
+          failures = []
+          for index, mode in enumerate(("baseline", "direct", "direct", "baseline")):
+              env = dict(os.environ, CRAB_NOVELTY_FIXTURE_MODE=mode)
+              report = root / f"arm-{index}.xml"
+              count_file = root / f"arm-{index}-git-calls.txt"
+              env["NOVELTY_GIT_COUNT"] = str(count_file)
+              command = [
+                  "uv", "run", "--no-sync", "python", "-c", runner_code,
+                  "-p", "no:cacheprovider", "-q", "--durations=0",
+                  "--durations-min=0", "--basetemp", str(root / f"tmp-{index}"),
+                  "--junitxml", str(report),
+                  "tests/test_novelty_publication.py::test_bound_exclusion_refuses_new_effect_without_later_reconciliation",
+                  "tests/test_novelty_publication.py::test_scoped_ordinary_gap_remains_publishable",
+                  "tests/test_novelty_publication.py::test_only_a_reviewed_gap_replacement_can_resolve_an_exclusion",
+                  "tests/test_novelty_publication.py::test_copied_meal_cannot_validate_the_original_receiving_checkout",
+                  "tests/test_novelty_publication.py::test_exploration_children_must_be_real_directories",
+              ]
+              start = time.perf_counter()
+              proc = subprocess.run(command, env=env, check=False)
+              elapsed = time.perf_counter() - start
+              observations[mode].append(elapsed)
+              print(f"ARM {index} {mode}: {elapsed:.3f}s exit={proc.returncode}", flush=True)
+              if proc.returncode != 0 or not report.is_file():
+                  failures.append(f"arm {index}: pytest failed or report missing")
+                  continue
+              if not count_file.is_file():
+                  failures.append(f"arm {index}: missing GitRunner.run count")
+                  continue
+              calls = int(count_file.read_text(encoding="utf-8"))
+              if calls <= 0:
+                  failures.append(f"arm {index}: invalid GitRunner.run count")
+              git_calls[mode].append(calls)
+              print(f"ARM {index} {mode}: GitRunner.run calls={calls}", flush=True)
+              cases = ET.parse(report).getroot().findall(".//testcase")
+              outcomes = [
+                  (case.get("classname"), case.get("name"),
+                   tuple(child.tag for child in case if child.tag in {"failure", "error", "skipped"}))
+                  for case in cases
+              ]
+              keys = {(item[0], item[1]) for item in outcomes}
+              if len(cases) != 16 or len(keys) != len(cases) or any(item[2] for item in outcomes):
+                  failures.append(f"arm {index}: invalid inventory or nonpassing outcome")
+              inventory = sorted(outcomes)
+              if expected is None:
+                  expected = inventory
+              elif inventory != expected:
+                  failures.append(f"arm {index}: inventory/outcome parity failed")
+          for mode, samples in observations.items():
+              print(f"{mode}: {samples}; median={statistics.median(samples):.3f}s")
+          if failures:
+              raise RuntimeError("; ".join(failures))
+          for mode, counts in git_calls.items():
+              if len(counts) != 2:
+                  raise RuntimeError(f"{mode}: incomplete GitRunner.run count")
+              print(f"{mode}: GitRunner.run counts={counts}; median={statistics.median(counts)}")
+          print("All 64 test executions passed; exact inventory/outcome parity.")
+          print("Counts cover GitRunner.run calls, not every Git subprocess.")
+          print("Timing is experimental, not an adoption threshold or full-CI speedup.")
