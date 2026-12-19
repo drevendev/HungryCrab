@@ -35,6 +35,7 @@ def publication_setup(tmp_path: Path) -> tuple[Path, Path, Path, dict[str, Any]]
     """Compare the original exclusion setup with a direct scoped snapshot."""
     direct = os.environ.get("CRAB_NOVELTY_FIXTURE_MODE") == "direct"
     if direct:
+
         def scoped_plan(maw: Path) -> dict[str, Any]:
             pin = pending_commit(maw)
             return {**PLAN, "novelty_scope": scope_plan(maw, pin)}
