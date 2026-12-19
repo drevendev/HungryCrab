@@ -74,6 +74,7 @@ jobs:
                   "-p", "no:cacheprovider", "-q", "--durations=0",
                   "--durations-min=0", "--basetemp", str(root / f"tmp-{index}"),
                   "--junitxml", str(report),
+                  "tests/test_novelty_publication.py::test_scoped_pr_allows_its_exact_prepared_tracked_implementation",
                   "tests/test_novelty_publication.py::test_bound_exclusion_refuses_new_effect_without_later_reconciliation",
                   "tests/test_novelty_publication.py::test_scoped_ordinary_gap_remains_publishable",
                   "tests/test_novelty_publication.py::test_only_a_reviewed_gap_replacement_can_resolve_an_exclusion",
@@ -103,7 +104,7 @@ jobs:
                   for case in cases
               ]
               keys = {(item[0], item[1]) for item in outcomes}
-              if len(cases) != 16 or len(keys) != len(cases) or any(item[2] for item in outcomes):
+              if len(cases) != 32 or len(keys) != len(cases) or any(item[2] for item in outcomes):
                   failures.append(f"arm {index}: invalid inventory or nonpassing outcome")
               inventory = sorted(outcomes)
               if expected is None:
@@ -118,6 +119,6 @@ jobs:
               if len(counts) != 2:
                   raise RuntimeError(f"{mode}: incomplete GitRunner.run count")
               print(f"{mode}: GitRunner.run counts={counts}; median={statistics.median(counts)}")
-          print("All 64 test executions passed; exact inventory/outcome parity.")
+          print("All 128 test executions passed; exact inventory/outcome parity.")
           print("Counts cover GitRunner.run calls, not every Git subprocess.")
           print("Timing is experimental, not an adoption threshold or full-CI speedup.")
