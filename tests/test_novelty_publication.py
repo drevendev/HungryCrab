@@ -13,7 +13,7 @@ import pytest
 from fixture_builder import git
 from test_attribution import _payload
 from test_exploration import PLAN, STREAMING, observation, pair
-from test_novelty_exclusions import PENDING, basis, scope_plan, setup
+from test_novelty_exclusions import PENDING, basis, pending_commit, scope_plan, setup
 from test_pr_effects import FakeGh
 from test_pr_serving import TRACE
 from test_serve import MAW_SLUG, FakeIssues
@@ -31,6 +31,23 @@ from hungry_crab.pr_publication import nutrient_branch_name, nutrient_spec_path
 from hungry_crab.serve import GhIssueClient, ServeOptions, serve
 
 
+def publication_setup(tmp_path: Path) -> tuple[Path, Path, Path, dict[str, Any]]:
+    """Compare the original exclusion setup with a direct scoped snapshot."""
+    direct = os.environ.get("CRAB_NOVELTY_FIXTURE_MODE") == "direct"
+    if direct:
+        def scoped_plan(maw: Path) -> dict[str, Any]:
+            pin = pending_commit(maw)
+            return {**PLAN, "novelty_scope": scope_plan(maw, pin)}
+
+        directory, donor, maw, finding = pair(
+            tmp_path, hunger="issues-only", plan_factory=scoped_plan
+        )
+    else:
+        directory, donor, maw, finding = setup(tmp_path)
+    assert len(list(directory.parent.glob("*/snapshot.json"))) == (1 if direct else 2)
+    return directory, donor, maw, finding
+
+
 class CurrentIssues(FakeIssues):
     def novelty_heads(self, slug: Any, targets: list[dict[str, Any]]) -> dict[str, str]:
         return {target["ref"]: target["sha"] for target in targets}
@@ -42,7 +59,7 @@ class CurrentIssues(FakeIssues):
 def test_bound_exclusion_refuses_new_effect_without_later_reconciliation(
     tmp_path: Path, disposition: str, trace_present: bool, other_hypothesis: bool
 ) -> None:
-    directory, donor, maw, finding = setup(tmp_path)
+    directory, donor, maw, finding = publication_setup(tmp_path)
     finding["source_behavior"] = "reads bounded chunks"
     card = exploration.register(directory, finding, source_repo=donor)["record"]["card"]
     scope = exploration._snapshot(directory)["novelty_scope"]
@@ -394,7 +411,7 @@ def test_scoped_pr_allows_its_exact_prepared_tracked_implementation(
 
 
 def test_scoped_ordinary_gap_remains_publishable(tmp_path: Path) -> None:
-    directory, donor, maw, finding = setup(tmp_path)
+    directory, donor, maw, finding = publication_setup(tmp_path)
     finding["source_behavior"] = "reads bounded chunks"
     card = exploration.register(directory, finding, source_repo=donor)["record"]["card"]
     exploration.record(
@@ -535,7 +552,7 @@ def test_scoped_multi_issue_accepts_only_its_own_saved_receipts(
 def test_only_a_reviewed_gap_replacement_can_resolve_an_exclusion(
     tmp_path: Path, replacement: str
 ) -> None:
-    directory, donor, maw, finding = setup(tmp_path)
+    directory, donor, maw, finding = publication_setup(tmp_path)
     finding["source_behavior"] = "reads bounded chunks"
     card = exploration.register(directory, finding, source_repo=donor)["record"]["card"]
     scope = exploration._snapshot(directory)["novelty_scope"]
@@ -589,7 +606,7 @@ def test_only_a_reviewed_gap_replacement_can_resolve_an_exclusion(
 def test_copied_meal_cannot_validate_the_original_receiving_checkout(
     tmp_path: Path, dirty: bool
 ) -> None:
-    directory, donor, original, finding = setup(tmp_path / "original")
+    directory, donor, original, finding = publication_setup(tmp_path / "original")
     finding["source_behavior"] = "reads bounded chunks"
     card = exploration.register(directory, finding, source_repo=donor)["record"]["card"]
     target = tmp_path / "other-maw"
@@ -616,7 +633,7 @@ def test_copied_meal_cannot_validate_the_original_receiving_checkout(
 def test_exploration_children_must_be_real_directories(tmp_path: Path, linked: bool) -> None:
     import sys
 
-    directory, donor, maw, finding = setup(tmp_path)
+    directory, donor, maw, finding = publication_setup(tmp_path)
     finding["source_behavior"] = "reads bounded chunks"
     card = exploration.register(directory, finding, source_repo=donor)["record"]["card"]
     meal = directory.parent.parent
