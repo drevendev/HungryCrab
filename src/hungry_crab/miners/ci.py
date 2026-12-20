@@ -549,6 +549,77 @@ def _raw_string_mapping(node: Node | None) -> dict[str, Node] | None:
     return values
 
 
+def _included_platforms(matrix: dict[str, Any]) -> list[list[str]] | None:
+    """Resolve small literal OS/runtime includes against the original combinations."""
+    if "exclude" in matrix or "include" not in matrix:
+        return None
+    axes = set(matrix) - {"include"}
+    if "os" not in axes or len(axes) != 2:
+        return None
+    runtime = (axes - {"os"}).pop()
+    systems, versions, rows = matrix["os"], matrix[runtime], matrix["include"]
+    if (
+        not isinstance(systems, list)
+        or not isinstance(versions, list)
+        or not isinstance(rows, list)
+    ):
+        return None
+    count = len(systems) * len(versions)
+    if not 0 < count <= 64 or len(rows) > 64:
+        return None
+    original = _platforms({"os": systems, runtime: versions}, count)
+    if not original or len({tuple(pair) for pair in original}) != count:
+        return None
+    extra: list[list[str]] = []
+    for row in rows:
+        if (
+            not isinstance(row, dict)
+            or not row
+            or len(row) > 16
+            or any(
+                not isinstance(k, str)
+                or not _literal_string(k)
+                or not (isinstance(v, bool) or _literal_string(v))
+                for k, v in row.items()
+            )
+        ):
+            return None
+        # A compatible include extends existing assignments, without adding a job.
+        if any(row.get("os", os) == os and row.get(runtime, v) == v for os, v in original):
+            continue
+        additions = _platforms({"os": [row.get("os")], runtime: [row.get(runtime)]}, 1)
+        if not additions or count + len(extra) >= 64:
+            return None
+        extra.extend(additions)
+    return [*original, *extra]
+
+
+def _job_marks(root: Node) -> dict[str, dict[str, Any]]:
+    """Capture positions before construction, ignoring ambiguous or merged mappings."""
+    marks: dict[str, dict[str, Any]] = {}
+    for name, job in (_raw_string_mapping(_raw_child(root, "jobs")) or {}).items():
+        matrix = _raw_child(_raw_child(job, "strategy"), "matrix")
+        if matrix is None:
+            continue
+        raw = _raw_string_mapping(matrix)
+        includes = (raw or {}).get("include")
+        steps = _raw_child(job, "steps")
+        lines = {}
+        if isinstance(steps, SequenceNode):
+            for i, step in enumerate(steps.value, 1):
+                command = _raw_child(step, "run")
+                if isinstance(command, ScalarNode):
+                    lines[str(i)] = command.start_mark.line + 1
+        marks[name] = {
+            "matrix_line": matrix.start_mark.line + 1,
+            "step_lines": lines,
+            "literal": raw is not None,
+            "includes": isinstance(includes, SequenceNode)
+            and all(_raw_string_mapping(row) is not None for row in includes.value),
+        }
+    return marks
+
+
 def _literal_matrix_jobs(root: Node) -> set[str]:
     """Only enable exclusion exactness where raw mappings were not collapsed or merged."""
     jobs = _raw_string_mapping(_raw_child(root, "jobs"))
@@ -565,7 +636,12 @@ def _literal_matrix_jobs(root: Node) -> set[str]:
     return eligible
 
 
-def load_prey_yaml(text: str, *, literal_matrix_jobs: set[str] | None = None) -> object:
+def load_prey_yaml(
+    text: str,
+    *,
+    literal_matrix_jobs: set[str] | None = None,
+    job_marks: dict[str, dict[str, Any]] | None = None,
+) -> object:
     """``yaml.safe_load``, refusing a document that would expand past the budget.
 
     The expansion is charged on the composed node graph, before anything is built: merge keys
@@ -580,6 +656,8 @@ def load_prey_yaml(text: str, *, literal_matrix_jobs: set[str] | None = None) ->
         _charge_yaml_expansion(node)
         if literal_matrix_jobs is not None:
             literal_matrix_jobs.update(_literal_matrix_jobs(node))
+        if job_marks is not None:
+            job_marks.update(_job_marks(node))
         loaded: object = loader.construct_document(node)
         return loaded
     finally:
@@ -621,7 +699,8 @@ def parse_workflow(
     text: str, path: str, *, scripts: Mapping[str, str] | None = None
 ) -> dict[str, Any] | None:
     literal_matrix_jobs: set[str] = set()
-    loaded = load_prey_yaml(text, literal_matrix_jobs=literal_matrix_jobs)
+    marks: dict[str, dict[str, Any]] = {}
+    loaded = load_prey_yaml(text, literal_matrix_jobs=literal_matrix_jobs, job_marks=marks)
     if not isinstance(loaded, dict):
         return None
     raw_on = loaded.get("on", loaded.get(True))
@@ -725,6 +804,15 @@ def parse_workflow(
             dimensions = _matrix(
                 strategy, unambiguous=isinstance(job_id, str) and job_id in literal_matrix_jobs
             )
+            locations = marks.get(str(job_id), {}) if isinstance(job_id, str) else {}
+            platforms = None
+            if dimensions and locations.get("literal"):
+                if locations.get("includes"):
+                    platforms = _included_platforms(matrix_block)
+                    if platforms and re.fullmatch(r"\s*\$\{\{\s*matrix\.os\s*\}\}\s*", runs_on):
+                        runners.extend(pair[0] for pair in platforms)
+                else:
+                    platforms = _platforms(matrix_block, dimensions.get("size"))
             jobs.append(
                 {
                     "id": str(job_id),
@@ -732,9 +820,14 @@ def parse_workflow(
                     "runs_on": runs_on,
                     "needs": job.get("needs") if isinstance(job.get("needs"), list | str) else None,
                     "matrix": dimensions,
-                    "platforms": _platforms(matrix_block, dimensions.get("size"))
-                    if dimensions
-                    else None,
+                    "platforms": platforms,
+                    "matrix_line": locations.get("matrix_line"),
+                    "step_lines": locations.get("step_lines", {}),
+                    "conditional_steps": [
+                        n
+                        for n, step in enumerate(steps, 1)
+                        if isinstance(step, dict) and "if" in step
+                    ],
                     "test_steps": [
                         n
                         for n, step in enumerate(steps, 1)

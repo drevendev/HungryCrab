@@ -962,6 +962,17 @@ def deps_candidates(prey: Side, maw: Side) -> tuple[list[Candidate], dict[str, l
                 )
             )
         if rest:
+            shown = set(rest[:30])
+            manifests = sorted(
+                {
+                    p["manifest"]
+                    for p in prey_packages
+                    if p.get("ecosystem") == ecosystem
+                    and p.get("kind") not in ("central", "indirect")
+                    and p.get("name") in shown
+                    and isinstance(p.get("manifest"), str)
+                }
+            )
             out.append(
                 Candidate(
                     category="deps",
@@ -977,6 +988,10 @@ def deps_candidates(prey: Side, maw: Side) -> tuple[list[Candidate], dict[str, l
                     risk="low",
                     value=0.3,
                     tags=[ecosystem],
+                    trace={
+                        "group_manifests": manifests[:3],
+                        "group_partial": len(rest) > 30 or len(manifests) > 3,
+                    },
                 )
             )
     return out, only_in_prey

@@ -12,7 +12,7 @@ import zipfile
 from pathlib import Path
 from typing import Any
 
-from .action_contract import require, validate_projection
+from .action_contract import LEGACY, SCHEMA, require, validate_projection
 from .action_order import LIMITS, PRODUCER, WORKFLOW, Order, digest, encode, parse_order
 from .actions_request import PinnedPair, PinnedRepository
 from .artifact_zip import ExpectedMember, check_zip_members
@@ -109,7 +109,7 @@ def admit(
     if not isinstance(result, dict) or encode(result) != payload:
         raise CrabError("noncanonical result")
     require(
-        result["schema"] == "hungry-crab.action-result/2"
+        result["schema"] in (LEGACY, SCHEMA)
         and encode(result["order"]) == encode(order.wire())
         and result["run"] == run_id
         and result["attempt"] == 1

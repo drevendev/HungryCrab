@@ -31,7 +31,13 @@ _PY = {
     "cell-width": r"\b(?:cell_len|wcwidth|wcswidth|get_character_cell_size|east_asian_width)\s*\(",
     "text-renderer": r"\bdef\s+\w*(?:render_text|format_report|print_report|render_table)\s*\(",
     "snippet-format": r"\b(?:format_str|format_file_contents|format_code|format_python_code)\s*\(",
-    "markdown-block": r"\bdef\s+\w*(?:fence|code_span|code_block|mask_code)\w*\s*\(",
+    "markdown-block": r"\bdef\s+\w*(?:fence|fenced)\w*\s*\(",
+    "inline-span": r"\bdef\s+\w*(?:code_span|inline_code)\w*\s*\(",
+    "build-wrapper": (
+        r"(?:\bclass\s+ProjectBuilder\b|\bProjectBuilder\s*\."
+        r"\s*from_isolated_env\s*\(|\.\s*_call_backend\s*\()"
+    ),
+    "install-indirect": r"\bdef\s+\w*install\w*\s*\(",
     "build-backend": (
         r"\b(?:build_sdist|build_wheel|prepare_metadata_for_build_wheel"
         r"|ProjectBuilder|BuildBackendHookCaller)\s*\("
@@ -52,6 +58,18 @@ _WORKFLOW = {
         r"|softprops/action-gh-release@|twine upload|uv publish)"
     ),
     "security.codeql": r"uses:\s*github/codeql-action/",
+    "csv-output-check": (
+        r"(?:\bcmp\b.*\.csv\b|\.csv\b.*(?:read_bytes\(|\bcmp\b|--check\b)"
+        r"|(?:assert\b|compare-object).{0,180}\.csv\b)"
+    ),
+    "full-suite": (
+        r"^\s*(?:-\s*)?(?:run:\s*)?(?:uv run |poetry run )?(?:python(?:3)? -m )?"
+        r"(?:unittest discover\b|pytest\s*$)"
+    ),
+    "pytest-command": (
+        r"^\s*(?:-\s*)?(?:run:\s*)?(?:uv run |poetry run )?(?:python(?:3)? -m )?pytest\b"
+    ),
+    "test-wrapper": r"^\s*(?:-\s*)?(?:run:\s*)?(?:uv run |python -m )?(?:tox|nox)\b",
     "test-command": (
         r"(?:^|\brun:|&&)\s*(?:(?:uv run|poetry run"
         r"|python\d?(?:\.\d+)? -m)\s+)*(?:pytest|unittest|tox|nox|npm test)\b"
@@ -63,17 +81,18 @@ _WORKFLOW = {
 _CONFIG = {
     "parallel-pytest": (
         r"(?:\bpytest\b|\baddopts\s*=)[^#]{0,160}(?:\s|['\"])"
-        r"(?:-n\s*(?:auto|logical|[2-9]\d*)|--numprocesses[= ]\w+)\b"
+        r"(?:-n\s*(?:auto|logical|[2-9]|\d{2,})|--numprocesses[= ](?:auto|logical|[2-9]|\d{2,}))\b"
     ),
     "tests.coverage": (
         r"(?:--cov\b|\bcoverage\s+(?:run|report"
         r"|xml)|\[tool\.coverage\b|codecov/codecov-action@)"
     ),
     "tests.bench": r"\b(?:pytest-benchmark|pyperf|asv run|benchmark\.pedantic)\b",
-    "tests.fuzz": r"\bhypothesis\b",
+    "tests.fuzz": r"\batheris\b",
     "tooling.type_checker.mypy": r"\bmypy\b",
+    "ruff-configuration": r"^\s*\[tool\.ruff(?:\.|\])",
     "tooling.linter.ruff": r"\bruff\b",
-    "tooling.formatter.ruff-format": r"\bruff(?:\.| )format\b",
+    "tooling.formatter.ruff-format": r"\bruff[. -]format\b",
     "tooling.formatter.black": r"\bblack\b",
     "tooling.formatter.isort": r"\bisort\b",
     "tooling.pre-commit": r"\bpre-commit\b",
@@ -88,10 +107,11 @@ _CONFIG_NAMES = {
     ".pre-commit-config.yaml",
     "ruff.toml",
     "mypy.ini",
+    ".pre-commit-config.yml",
     ".coveragerc",
 }
 _TEST = re.compile(r"(?:^|/)(?:tests?/|test_[^/]+\.py$|[^/]+_test\.py$)")
-_ARGUMENTS = {"install", "pip", "uv", "tool"}
+_ARGUMENTS = {"install", "pip", "uv", "tool", "base", "mcp", "extra", "optional"}
 
 
 def _python(text: str) -> Iterator[tuple[int, str]]:
@@ -116,15 +136,28 @@ def _python(text: str) -> Iterator[tuple[int, str]]:
 def _matches(path: str, text: str) -> Iterator[tuple[str, int]]:
     if path.endswith(".py"):
         tests = bool(_TEST.search(path))
+        variants: set[tuple[str, str]] = set()
         for number, line in _python(text):
             if len(line) > 2048:
                 continue
-            if tests:
-                if re.search(r"\b(?:from|import) hypothesis\b", line):
-                    yield "tests.fuzz", number
-                if re.search(r"\bbenchmark\s*(?:\(|\.|,|\))", line):
-                    yield "tests.bench", number
-            else:
+            if re.search(r"\b(?:from|import) atheris\b|\bdef (?:fuzz_|TestOneInput)", line):
+                yield "tests.fuzz", number
+            if re.search(r"\b(?:def (?:benchmark_|bench_)|benchmark\s*(?:\(|\.|,|\)))", line):
+                yield "tests.bench", number
+            if not tests:
+                for m in re.finditer(
+                    r"\( (BASE|MCP|EXTRA|OPTIONAL) , (archive|sdist|wheel) \)", line
+                ):
+                    variants.add(
+                        (
+                            "base" if m[1] == "BASE" else "extra",
+                            "wheel" if m[2] == "wheel" else "source",
+                        )
+                    )
+                    if len(variants) == 4:
+                        yield "four-install-pairs", number
+                    elif len(variants) == 2:
+                        yield "two-install-pairs", number
                 for signal, pattern in _PY.items():
                     if re.search(pattern, line):
                         yield signal, number
@@ -134,7 +167,15 @@ def _matches(path: str, text: str) -> Iterator[tuple[str, int]]:
         if len(line) > 2048:
             continue
         line = line.partition("#")[0]
+        if path in ("tox.ini", "setup.cfg", "Makefile") and re.search(
+            r"^\s*(?:commands(?:_pre)?\s*=\s*)?(?:python -m )?pytest\b", line
+        ):
+            yield "pytest-command", number
         for signal, pattern in patterns.items():
+            if signal == "csv-output-check" and not re.search(
+                r"^\s*(?:-\s*)?(?:run:\s*)?(?:cmp|assert|compare-object|python(?:3)?)\b", line, re.I
+            ):
+                continue
             if signal == "parallel-pytest" and (
                 (
                     path.startswith(".github/workflows/")
@@ -144,6 +185,12 @@ def _matches(path: str, text: str) -> Iterator[tuple[str, int]]:
                     path in ("pyproject.toml", "pytest.ini", "setup.cfg")
                     and not re.match(r"\s*addopts\s*=", line)
                 )
+            ):
+                continue
+            if signal == "parallel-pytest" and not (
+                re.search(_WORKFLOW["pytest-command"], line, re.I)
+                or re.match(r"\s*(?:addopts|commands)\s*=", line, re.I)
+                or re.match(r"\s*pytest\b", line, re.I)
             ):
                 continue
             if re.search(pattern, line, re.I):
@@ -160,9 +207,20 @@ def _eligible(path: str) -> bool:
     )
 
 
+def _preference(link: dict[str, Any]) -> tuple[bool, bool, str]:
+    path = str(link["path"])
+    auxiliary = bool(
+        re.search(r"(^|/)(?:examples?|demo|samples?|fixtures?|vendor|_vendor|docs)/", path)
+    )
+    focused = bool(re.search(r"/(?:ci|tests?|quality|build)\.ya?ml$", path))
+    return auxiliary, not focused, path
+
+
 @dataclass
 class Index:
     links: dict[str, list[dict[str, Any]]] = field(default_factory=dict)
+    checksums: dict[str, str] = field(default_factory=dict)
+    worker_package: bool = False
     scanned: int = 0
     skipped: int = 0
     size: int = 0
@@ -170,6 +228,11 @@ class Index:
     def collect(self, side: Side, snapshot: CommittedSnapshot) -> None:
         if snapshot.commit_oid != side.sha or not side.url:
             raise CrabError("unbound observation index")
+        self.worker_package = any(
+            str(as_dict(p).get("name", "")).lower() == "pytest-xdist"
+            and as_dict(p).get("ecosystem") == "python"
+            for p in as_list(side.deps.get("packages"))
+        )
         selected = [p for p in side.inventory["evidence_files"] if _eligible(p)]
         for position, path in enumerate(
             sorted(selected, key=lambda p: (p.endswith(".py"), bool(_TEST.search(p)), p))
@@ -198,26 +261,35 @@ class Index:
                 continue
             self.scanned += 1
             checksum = digest(payload)
+            self.checksums[path] = checksum
             for signal, number in hits.items():
                 group = self.links.setdefault(signal, [])
-                if len(group) < 3:
-                    group.append(
-                        {
-                            "path": path,
-                            "first": number,
-                            "last": number,
-                            "url": f"{side.blob_url(path)}#L{number}-L{number}",
-                            "scope": "observation",
-                            "signal": signal,
-                            "file_sha256": checksum,
-                        }
-                    )
+                group.append(self.at(side, path, number, signal))
+                # Rank all bounded observations before choosing the presentation subset.
+                if len(group) > 3:
+                    group.sort(key=_preference)
+                    group.pop()
+
+    def at(self, side: Side, path: str, number: int, signal: str) -> dict[str, Any]:
+        return {
+            "path": path,
+            "first": number,
+            "last": number,
+            "url": f"{side.blob_url(path)}#L{number}-L{number}",
+            "scope": "observation",
+            "signal": signal,
+            "file_sha256": self.checksums[path],
+        }
 
     def stats(self) -> dict[str, int]:
         return {"scanned": self.scanned, "skipped": self.skipped, "bytes": self.size}
 
     def pick(self, *signals: str) -> list[dict[str, Any]]:
-        return [link for signal in signals for link in self.links.get(signal, [])][:3]
+        for signal in signals:
+            links = self.links.get(signal, [])
+            if links:
+                return sorted(links, key=_preference)[:3]
+        return []
 
 
 @dataclass(frozen=True)
@@ -316,6 +388,47 @@ class PairIndex:
     source: Index = field(default_factory=Index)
     target: Index = field(default_factory=Index)
     probes: dict[str, Probe] = field(default_factory=dict)
+    outcomes: dict[str, int] = field(default_factory=dict)
+    install: dict[str, str] = field(default_factory=dict)
+
+    def diagnostics(self, visible: set[str]) -> dict[str, Any]:
+        def workers(index: Index) -> str:
+            parallel = index.pick("parallel-pytest")
+            if parallel:
+                return (
+                    "direct"
+                    if parallel[0]["path"].startswith(".github/workflows/")
+                    else "configured"
+                )
+            if index.pick("test-wrapper"):
+                return "wrapper"
+            return "declaration" if index.worker_package else "unseen"
+
+        return {
+            "outcomes": self.outcomes,
+            "install": self.install,
+            "workers": {"prey": workers(self.source), "maw": workers(self.target)},
+            "withheld": len(self.probes.keys() - visible),
+        }
+
+    def receiving(self, probe: Probe) -> list[dict[str, Any]]:
+        if probe.target == "install-command":
+            commands = self.target.pick("install-command")
+            paths = {x["path"] for x in commands}
+            cases = [
+                x
+                for x in self.target.pick("four-install-pairs", "two-install-pairs")
+                if x["path"] in paths
+            ]
+            return (cases + commands)[:3]
+        if probe.target == "markdown-block":
+            return self.target.pick("markdown-block", "inline-span")
+        if probe.source == "parallel-pytest":
+            return self.target.pick("pytest-command")
+        return self.target.pick(probe.target)
+
+    def _outcome(self, reason: str) -> None:
+        self.outcomes[reason] = self.outcomes.get(reason, 0) + 1
 
     def leads(self, source: Side, target: Side) -> list[Candidate]:
         self.source.collect(source, self.prey)
@@ -323,15 +436,48 @@ class PairIndex:
         cards = []
         for probe in PROBES:
             links = self.source.pick(probe.source)
-            targets = self.target.pick(probe.target)
-            if not links or not targets or source.sha == target.sha:
+            targets = self.receiving(probe)
+            if probe.source == "build-backend":
+                links = self.source.pick(probe.source, "build-wrapper")
+                pairs = "unknown"
+                installers = {x["path"] for x in targets}
+                for label in ("four-install-pairs", "two-install-pairs"):
+                    if any(x["path"] in installers for x in self.target.pick(label)):
+                        pairs = label
+                        break
+                self.install = {
+                    "build": links[0]["signal"] if links else "unseen",
+                    "install": "direct"
+                    if targets
+                    else "indirect"
+                    if self.target.pick("install-indirect")
+                    else "unseen",
+                    "pairs": pairs,
+                }
+                if links and pairs == "four-install-pairs":
+                    self._outcome("already-observed")
+                    continue
+            if not links:
+                self._outcome("source-incomplete" if self.source.skipped else "source-unobserved")
                 continue
-            if {link["file_sha256"] for link in links} == {link["file_sha256"] for link in targets}:
+            if not targets and probe.target != "markdown-block":
+                self._outcome("target-incomplete" if self.target.skipped else "target-unobserved")
                 continue
-            if probe.key == "tests.parallel-pytest" and (
+            if source.sha == target.sha or {link["file_sha256"] for link in links} == {
+                link["file_sha256"] for link in targets
+            }:
+                self._outcome("same-evidence")
+                continue
+            if probe.source == "parallel-pytest" and (
                 self.target.pick("parallel-pytest") or not target.trait("has_tests")
             ):
+                self._outcome(
+                    "already-observed"
+                    if self.target.pick("parallel-pytest")
+                    else "target-unobserved"
+                )
                 continue
+            self._outcome("paired" if targets else "unresolved")
             if probe.support:
                 links += self.source.pick(probe.support)[:1]
             self.probes[probe.key] = probe
@@ -341,8 +487,8 @@ class PairIndex:
                     key=probe.key,
                     title=probe.title,
                     what=probe.check,
-                    prey_state=probe.source,
-                    maw_state=probe.target,
+                    prey_state=links[0]["signal"],
+                    maw_state=targets[0]["signal"] if targets else "unresolved",
                     serve_as="idea",
                     origin=ContentOrigin.LICENSED.value,
                     evidence=[source.evidence(link["path"]) for link in links],
@@ -362,6 +508,7 @@ class PairIndex:
                 "ci.windows-runner",
                 "ci.cache",
                 "test-command",
+                "test-wrapper",
                 "artifact-upload",
                 "parallel-pytest",
             )
@@ -369,20 +516,40 @@ class PairIndex:
         ]
 
 
-def matrices(side: Side) -> list[dict[str, Any]]:
+def matrices(side: Side, index: Index) -> list[dict[str, Any]]:
     """Expose cardinalities from the CI miner, never raw expressions or job bodies."""
     rows = []
     for wf in as_list(side.ci.get("workflows")):
         for i, job in enumerate(as_list(as_dict(wf).get("jobs")), 1):
             matrix = as_dict(as_dict(job).get("matrix"))
-            if matrix:
+            path = as_dict(wf).get("path")
+            if matrix and isinstance(path, str) and path in index.checksums:
+                line = as_dict(job).get("matrix_line")
+                lines = as_dict(as_dict(job).get("step_lines"))
+                steps = as_dict(job).get("test_steps", [])[:32]
+                step_refs = [
+                    index.at(side, path, lines[str(n)], "run-step")
+                    for n in steps
+                    if str(n) in lines
+                ]
                 rows.append(
                     {
                         "path": as_dict(wf).get("path"),
                         "job_index": i,
                         "axes": len(as_dict(matrix.get("axes"))),
                         "platforms": as_dict(job).get("platforms"),
-                        "test_steps": as_dict(job).get("test_steps", [])[:32],
+                        "test_steps": steps,
+                        "test_links": step_refs,
+                        "matrix_links": [index.at(side, path, line, "matrix-value")]
+                        if line
+                        else [],
+                        "conditional_job": bool(as_dict(job).get("has_if")),
+                        "conditional_tests": [
+                            n for n in steps if n in as_dict(job).get("conditional_steps", [])
+                        ],
+                        "platform_count": len(as_dict(job)["platforms"])
+                        if as_dict(job).get("platforms") is not None
+                        else None,
                         "size_status": matrix.get("size_status", "unknown"),
                         **{
                             k: matrix.get(k)

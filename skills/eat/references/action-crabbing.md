@@ -15,12 +15,12 @@ Choose new order and review files in a private directory outside the checkout.
 Run once with real values for the placeholders.
 
 ```text
-python -I SCRIPT --order ORDER --out REVIEW start --ref v0.6.13 --revision TOOL_SHA --prey OWNER/PREY PREY_SHA --maw OWNER/MAW MAW_SHA --default-sha DEFAULT_SHA
+python -I SCRIPT --order ORDER --out REVIEW start --ref v0.6.14 --revision TOOL_SHA --prey OWNER/PREY PREY_SHA --maw OWNER/MAW MAW_SHA --default-sha DEFAULT_SHA
 ```
 
 Keep the printed order fingerprint and run URL. Let the host command wait.
 After interruption use the same files and original trusted pins with
-`python -I SCRIPT --order ORDER --out REVIEW resume --ref v0.6.13 --revision TOOL_SHA --fingerprint HASH`.
+`python -I SCRIPT --order ORDER --out REVIEW resume --ref v0.6.14 --revision TOOL_SHA --fingerprint HASH`.
 Resume only reads. Never dispatch again to recover. Stop on failure, expired
 evidence or missing transport. Do not fetch a local repository or process an
 unverified download. Report the reason and retain the original order.
@@ -40,12 +40,21 @@ check. Recheck receiving drift before preparing an optional local issue draft.
 Report unrun checks, unavailable usage and empty results honestly. Do not mutate
 the ledger or publish an issue, patch or PR.
 
-## Full review for result version 2
+## Full review for result version 3
 
-Use the trusted 0.6.13 plugin and producer together. The host checks both
+Use the trusted 0.6.14 plugin and producer together. The host checks both
 repository pins, all card IDs, group counts and link ranges. Retain the
 transport's printed order fingerprint and result SHA-256 separately. A verified
 download ends acquisition. It does not complete the review.
+
+Use the sibling script for a private expanded view of compact card links.
+Keep the original receipt unchanged. Inspect the aggregate probe outcomes
+even for an empty menu. Verify observed pairs, job conditions, and test
+commands separately. Inline spans do not establish fenced-block handling.
+
+```text
+python -I -S CHECK_REVIEW_SCRIPT --review REVIEW --view --fingerprint HASH --sha256 RESULT_SHA256
+```
 
 Read every visible ID, including everything after the first page. Start with
 the mechanisms relevant to the private question. Inspect all other cards too.
@@ -67,6 +76,13 @@ after reading the last page.
 ```text
 python -I -S CHECK_REVIEW_SCRIPT --review REVIEW --decisions DECISIONS --fingerprint HASH --sha256 RESULT_SHA256
 ```
+
+For a paired series, append `--also REVIEW DECISIONS HASH RESULT_SHA256` for
+each additional run. Keep one vote per pair. For a manually verified receiving
+line set `exact_target` to its supplied URL. Otherwise omit it or use null.
+Use `kind` on keeps to distinguish `prior`, `new` and `unknown` against the
+previously recorded backlog. Report useful proposals and novel work separately.
+The host checks membership. You must assess actual relevance and novelty.
 
 A successful check confirms completeness and binding only. A missing decision,
 interruption or failed check means incomplete. Report the outstanding IDs and
