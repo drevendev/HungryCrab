@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-import os
 import shutil
 from pathlib import Path
 from typing import Any
@@ -13,7 +12,7 @@ import pytest
 from fixture_builder import git
 from test_attribution import _payload
 from test_exploration import PLAN, STREAMING, observation, pair
-from test_novelty_exclusions import PENDING, basis, pending_commit, scope_plan, setup
+from test_novelty_exclusions import PENDING, basis, pending_commit, scope_plan
 from test_pr_effects import FakeGh
 from test_pr_serving import TRACE
 from test_serve import MAW_SLUG, FakeIssues
@@ -32,20 +31,16 @@ from hungry_crab.serve import GhIssueClient, ServeOptions, serve
 
 
 def publication_setup(tmp_path: Path) -> tuple[Path, Path, Path, dict[str, Any]]:
-    """Compare the original exclusion setup with a direct scoped snapshot."""
-    direct = os.environ.get("CRAB_NOVELTY_FIXTURE_MODE") == "direct"
-    if direct:
+    """Initialize only the scoped snapshot consumed by publication controls."""
 
-        def scoped_plan(maw: Path) -> dict[str, Any]:
-            pin = pending_commit(maw)
-            return {**PLAN, "novelty_scope": scope_plan(maw, pin)}
+    def scoped_plan(maw: Path) -> dict[str, Any]:
+        pin = pending_commit(maw)
+        return {**PLAN, "novelty_scope": scope_plan(maw, pin)}
 
-        directory, donor, maw, finding = pair(
-            tmp_path, hunger="issues-only", plan_factory=scoped_plan
-        )
-    else:
-        directory, donor, maw, finding = setup(tmp_path)
-    assert len(list(directory.parent.glob("*/snapshot.json"))) == (1 if direct else 2)
+    directory, donor, maw, finding = pair(
+        tmp_path, hunger="issues-only", plan_factory=scoped_plan
+    )
+    assert len(list(directory.parent.glob("*/snapshot.json"))) == 1
     return directory, donor, maw, finding
 
 
@@ -277,20 +272,14 @@ def test_scoped_pr_allows_its_exact_prepared_tracked_implementation(
     def scoped_plan(root: Path) -> dict[str, Any]:
         return {**PLAN, "novelty_scope": scope_plan(root)}
 
-    # Only the experimental arm skips the unused unscoped snapshot.
-    direct_scoped = os.environ.get("CRAB_NOVELTY_FIXTURE_MODE") == "direct"
-    initial, donor, maw, finding = pair(
+    # The unscoped snapshot is not consumed by these publication controls.
+    directory, donor, maw, finding = pair(
         tmp_path,
         hunger="true",
         prepare_maw=prepare_maw,
-        plan_factory=scoped_plan if direct_scoped else None,
+        plan_factory=scoped_plan,
     )
-    directory = (
-        initial
-        if direct_scoped
-        else exploration.initialize(initial.parent.parent, scoped_plan(maw), maw=maw)
-    )
-    assert len(list(directory.parent.glob("*/snapshot.json"))) == (1 if direct_scoped else 2)
+    assert len(list(directory.parent.glob("*/snapshot.json"))) == 1
     finding["source_behavior"] = "reads bounded chunks"
     card = exploration.register(directory, finding, source_repo=donor)["record"]["card"]
     meal = directory.parent.parent
