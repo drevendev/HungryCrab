@@ -37,9 +37,7 @@ def publication_setup(tmp_path: Path) -> tuple[Path, Path, Path, dict[str, Any]]
         pin = pending_commit(maw)
         return {**PLAN, "novelty_scope": scope_plan(maw, pin)}
 
-    directory, donor, maw, finding = pair(
-        tmp_path, hunger="issues-only", plan_factory=scoped_plan
-    )
+    directory, donor, maw, finding = pair(tmp_path, hunger="issues-only", plan_factory=scoped_plan)
     assert len(list(directory.parent.glob("*/snapshot.json"))) == 1
     return directory, donor, maw, finding
 
