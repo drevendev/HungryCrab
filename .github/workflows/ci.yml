@@ -38,7 +38,7 @@ jobs:
       - run: python -I -S skills/eat/scripts/action_crab.py --help
       - run: python -I -S skills/eat/scripts/check_review.py --help
       - run: uv sync --locked
-      - run: uv run pytest tests/test_action_crabbing.py tests/test_action_review.py tests/test_strict_maw_controls.py -q
+      - run: uv run pytest tests/test_action_crabbing.py tests/test_action_review.py tests/test_action_0614.py tests/test_strict_maw_controls.py -q
 
   novelty-exclusions:
     name: Immutable novelty (${{ matrix.os }}, Python ${{ matrix.python }})

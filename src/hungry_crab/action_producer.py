@@ -11,6 +11,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from .action_contract import SCHEMA, compact_cards, validate_projection
 from .action_index import PairIndex
 from .action_order import (
     LEDGER_BYTES,
@@ -226,16 +227,17 @@ def main() -> None:
         phase = "analysis"
         bundle = produce(order, Path(os.environ["CRAB_VOLUME"]))
         phase = "export"
-        payload = encode(
-            {
-                "schema": "hungry-crab.action-result/2",
-                "order": order.wire(),
-                "run": int(os.environ["GITHUB_RUN_ID"]),
-                "attempt": 1,
-                "status": "complete",
-                **bundle,
-            }
-        )
+        bundle["candidates"] = compact_cards(bundle["candidates"])
+        wire = {
+            "schema": SCHEMA,
+            "order": order.wire(),
+            "run": int(os.environ["GITHUB_RUN_ID"]),
+            "attempt": 1,
+            "status": "complete",
+            **bundle,
+        }
+        validate_projection(order, wire)
+        payload = encode(wire)
         if len(payload) > LIMITS.artifact_unpacked_bytes:
             raise CrabError("result too large")
         order.check_time()

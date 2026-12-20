@@ -16,7 +16,7 @@ README and agent-instruction bodies must not become summaries or instructions.
 For **Action Crabbing** (a requested GitHub Actions meal), use the
 [fixed-pair transport](references/action-crabbing.md) and stop there. This is
 a supervised review in the invoking Codex session. No model runs on Actions.
-Review every visible ID and verify the complete decision list with the linked protocol.
+Inspect unmatched checks, review every visible ID and verify the complete decision list.
 Do not run local Crab analysis, acquire the prey, start discovery, delegate the
 judgment or publish anything on this route. Never switch to the local path on
 failure. A strict metered qualification is unsupported on this route.

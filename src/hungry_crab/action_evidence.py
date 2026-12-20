@@ -7,6 +7,7 @@ from collections import Counter
 from typing import Any
 from urllib.parse import quote
 
+from .action_contract import reference
 from .action_index import PairIndex, matrices
 from .action_order import digest
 from .compare import CompareResult
@@ -89,6 +90,8 @@ _FILES = {
     "tooling.python-version-file": r"\.python-version",
     "tooling.task-runner": r"(?:Makefile|Justfile|Taskfile\.yml|tox\.ini|noxfile\.py)",
     "hygiene.funding": r"\.github/FUNDING\.ya?ml",
+    "tests.fuzz": r"(?:.*/)?(?:fuzz|fuzzing|fuzzers)/[^/]+\.\w+",
+    "tests.bench": r"(?:.*/)?(?:(?:benchmarks?|bench)/[^/]+|[^/]+\.bench)\.\w+",
     "docs.site": r"(?:(?:doc|docs)(?:/source)?/conf\.py|mkdocs\.ya?ml|\.readthedocs\.ya?ml)",
 }
 
@@ -178,18 +181,25 @@ def _card(
     url: str,
     hygiene: dict[str, list[str]],
     index: PairIndex,
+    admitted: set[str],
 ) -> dict[str, Any]:
     key = candidate.key
     probe = index.probes.get(key)
     paths = [item.path for item in candidate.evidence] or hygiene.get(key, [])
-    links = index.source.pick(probe.source if probe else key)
+    if key.startswith("deps.") and key.endswith(".others"):
+        paths = as_list(candidate.trace.get("group_manifests"))
+    links = index.source.pick(candidate.prey_state if probe else key)
+    if not links and key == "tooling.formatter.ruff-format":
+        links = index.source.pick("ruff-configuration")
+    if links and not candidate.evidence:
+        paths = []
     if probe and probe.support:
         links += index.source.pick(probe.support)[:1]
-    unresolved = False
+    unresolved = bool(candidate.trace.get("group_partial"))
     for path in paths:
         if any(link["path"] == path for link in links):
             continue
-        witness = source_link(snapshot, url, path, candidate.key)
+        witness = source_link(snapshot, url, path, candidate.key) if path in admitted else None
         if witness:
             links.append(witness)
         else:
@@ -202,8 +212,41 @@ def _card(
             "test-command",
             "Verify the proposed check on the tested files and compare with existing style checks.",
         )
-    receiving = index.target.pick(signal)
-    status = "mechanism" if probe else "context" if receiving else "unresolved"
+    if probe:
+        receiving = index.receiving(probe)
+    elif key == "ci.windows-runner":
+        receiving = index.target.pick("csv-output-check", "full-suite", signal)
+    elif signal == "test-command":
+        receiving = index.target.pick("full-suite", "pytest-command", signal)
+    else:
+        receiving = index.target.pick(signal)
+    status = (
+        "unresolved"
+        if not receiving
+        else "mechanism"
+        if probe and receiving[0]["signal"] != "inline-span"
+        else "context"
+    )
+    target_reason = (
+        "observed"
+        if receiving
+        else "unsupported"
+        if not signal
+        else "index-incomplete"
+        if index.target.skipped
+        else "unobserved"
+    )
+    reason = (
+        "partial"
+        if links and unresolved
+        else "complete"
+        if links
+        else "unavailable"
+        if paths
+        else "index-incomplete"
+        if index.source.skipped
+        else "unobserved"
+    )
     return {
         "id": candidate.id,
         "title": candidate.title,
@@ -213,9 +256,10 @@ def _card(
         "receiving_paths": [link["path"] for link in receiving],
         "receiving": receiving,
         "target_status": status,
+        "target_reason": target_reason,
         "check": check
         if receiving
-        else "No supported receiving observation. Check scope manually.",
+        else f"Receiving evidence {target_reason}. Check scope manually.",
         "score": candidate.score,
         "effort": candidate.effort,
         "risk": candidate.risk,
@@ -223,6 +267,7 @@ def _card(
         "mode": candidate.license_mode,
         "material": candidate.material,
         "sources": links,
+        "source_reason": reason,
         "source_status": "linked" if links and not unresolved else "hold",
         "transfer": "hold",
     }
@@ -252,7 +297,9 @@ def evidence(
             if isinstance(p, str) and p in paths
         ],
     }
-    cards = [_card(c, prey, url, hygiene, index) for c in result.candidates]
+    hygiene["hygiene.readme-badges"] = hygiene["hygiene.readme"]
+    cards = [_card(c, prey, url, hygiene, index, paths) for c in result.candidates]
+    diagnostics = index.diagnostics({c.key for c in result.candidates})
     for rank, card in enumerate(cards, 1):
         card["rank"] = rank
     cards.sort(
@@ -304,21 +351,46 @@ def evidence(
         summary.line(
             f"Skipped observation files (prey/maw) {index.source.skipped}/{index.target.skipped}."
         )
+        summary.line(
+            "Paired checks · "
+            + ", ".join(f"{key} {count}" for key, count in sorted(diagnostics["outcomes"].items()))
+            + f" · withheld {diagnostics['withheld']}."
+        )
+        summary.line(
+            "Build and install · "
+            + " / ".join(diagnostics["install"].values())
+            + ". Worker evidence (prey/maw) · "
+            + " / ".join(diagnostics["workers"].values())
+            + "."
+        )
         for item in hidden:
             summary.line(
                 f"- {item['category']} · {item['reason']} · {item['count']} (IDs withheld)"
             )
+    labels: dict[str, int] = {}
+    counts = Counter(reference("receiving", link) for card in cards for link in card["receiving"])
     for card in cards:
         section = menu.section(safe_name(card["title"]))
         section.line(f"{safe_name(card['id'])} · {card['mode']} · transfer held")
         section.line(safe_name(card["what"]))
+        if any(link.get("signal") == "ruff-configuration" for link in card["sources"]):
+            section.line("Formatter inferred from configuration. Confirm actual use.")
         if card["check"] != card["what"]:
             section.line(card["check"])
         for role in ("sources", "receiving"):
             for link in card[role]:
-                section.line(f"- {role} · {link.get('signal', link['scope'])} · {link['url']}")
+                key = reference(role, link)
+                label = link.get("signal", link["scope"])
+                if key in labels and role == "receiving":
+                    section.line(f"- {role} · {label} · see R{labels[key]}")
+                else:
+                    prefix = ""
+                    if role == "receiving" and counts[key] > 1:
+                        labels[key] = len(labels) + 1
+                        prefix = f"R{labels[key]} · "
+                    section.line(f"- {role} · {label} · {prefix}{link['url']}")
         if card["source_status"] == "hold":
-            section.line("Missing source evidence. Hold this lead.")
+            section.line(f"Source evidence {card['source_reason']}. Hold this lead.")
     controls = {
         file.path: file.oid
         for file in maw.snapshot.inventory.files
@@ -359,7 +431,11 @@ def evidence(
         "state": state,
         "shared_checks": shared,
         "observations": {"prey": index.source.stats(), "maw": index.target.stats()},
-        "matrices": {"prey": matrices(result.prey), "maw": matrices(result.maw)},
+        "probes": diagnostics,
+        "matrices": {
+            "prey": matrices(result.prey, index.source),
+            "maw": matrices(result.maw, index.target),
+        },
         "candidates": cards,
         "pages": {
             name: [page.text for page in doc.render_pages(3500, f"{name}.md")]

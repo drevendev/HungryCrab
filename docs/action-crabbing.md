@@ -1,4 +1,4 @@
-# Action Crabbing in 0.6.13
+# Action Crabbing in 0.6.14
 
 Use this route for a named public GitHub pair when you want Codex to review
 a menu without cloning the prey. Say, for example:
@@ -24,7 +24,7 @@ For the existing local CLI and reusable workflow see [Feeder](feeder.md).
   the result and run metadata may be visible to others. Keep the receiving goal
   in Codex. The order excludes unpublished changes. Check for local edits and
   review the selected maw commit before sending it.
-- Pin the tool to the reviewed release commit behind `v0.6.13`. Resolve the
+- Pin the tool to the reviewed release commit behind `v0.6.14`. Resolve the
   annotated tag to its commit, then check it against the release record. Never
   use an untrusted artifact's suggested revision. The pinned workflow checks
   its own revision again before acquisition.
@@ -76,17 +76,36 @@ Verify its relevance before recommending a change. Check actual receiving
 behavior, pending work and drift locally. No transfer, independent review,
 issue publication or PR authorization follows from a card.
 
-[Release scope](releases/0.6.13-scope.md) · [Pilot protocol](experiments/0.6.13-action-crabbing.md)
+[Release scope](releases/0.6.14-scope.md) · [Pilot protocol](experiments/0.6.13-action-crabbing.md)
 
 ## Reading the evidence
 
-Read all visible cards and run the [offline completeness check](../skills/eat/references/action-crabbing.md#full-review-for-result-version-2).
+Read all visible cards and run the [offline completeness check](../skills/eat/references/action-crabbing.md#full-review-for-result-version-3).
 Use a matched producer and plugin. Earlier receipts retain the earlier schema.
-Version 2 carries counts before filtering, redacted category and reason groups,
+Version 3 retains counts before filtering, redacted category and reason groups,
 the original rank, typed source and receiving observations, and a proposed
 check. An empty inventory may follow suppression, shared checks alone, or no
 candidates. Failed admission yields no completed inventory. Missing channels
 cannot support a claim of absence.
+
+The `probes` counters cover the seven possible paired checks before policy
+filtering. Check `withheld` separately. A skipped file leaves the corresponding
+side incomplete when a signal is missing. Build calls and wrappers, installer
+arguments and two or four observed distribution pairs are lexical clues.
+Four observed pairs suppress the generic suggestion without establishing
+runtime success. A declared worker package, a wrapper, configured flags and
+direct parallel execution have separate labels. A wrapper alone earns no
+parallelism claim. The job summary links matrix values and recognized test
+steps, including conditional steps, when the workflow mapping is unambiguous.
+A supported literal include can yield OS/runtime pairs even when general
+matrix cardinality remains unknown.
+
+The first card link in a role is written in full. An identical later link uses
+`s` (source) or `r` (receiver) followed by the SHA-256 of that canonical object.
+A reference cannot introduce a link. The host checks both bounds and the raw
+result digest before showing an expanded view. A repeated receiving label in
+the menu points back to its first URL. Each available source stays directly
+clickable. Keep every page together.
 
 Observations are bounded lexical matches. Each role inspects at most 1,536
 eligible Python, workflow and configuration files, 256 KiB each and 12 MiB
