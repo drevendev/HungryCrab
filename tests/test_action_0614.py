@@ -157,7 +157,6 @@ def test_workers(tmp_path: Path, command: bytes, kind: str) -> None:
     assert "install-indirect" in dict(_matches("tools.py", "def install_package(p): pass"))
 
 
-
 @pytest.mark.parametrize(
     ("step", "full_suite"),
     [
@@ -174,8 +173,7 @@ def test_workers(tmp_path: Path, command: bytes, kind: str) -> None:
         ("      - run: pytest tests/test_one.py -k smoke\n", False),
         ("      - run: |\n          python -m unittest discover\n", True),
         (
-            "      - run: >\n          python -m unittest discover\n"
-            "          -p 'test_*.py'\n",
+            "      - run: >\n          python -m unittest discover\n          -p 'test_*.py'\n",
             False,
         ),
         (
@@ -184,8 +182,7 @@ def test_workers(tmp_path: Path, command: bytes, kind: str) -> None:
             False,
         ),
         (
-            "      - run: python -m unittest discover\n"
-            "          -p 'test_*.py'\n",
+            "      - run: python -m unittest discover\n          -p 'test_*.py'\n",
             False,
         ),
         ("      - name: pytest\n        run: echo ok\n", False),
@@ -196,9 +193,7 @@ def test_workers(tmp_path: Path, command: bytes, kind: str) -> None:
 def test_full_suite_requires_complete_literal_run(step: str, full_suite: bool) -> None:
     workflow = "on: push\njobs:\n  unit:\n    runs-on: ubuntu-latest\n    steps:\n"
     hits = list(_matches(".github/workflows/test.yml", workflow + step))
-    assert [line for signal, line in hits if signal == "full-suite"] == (
-        [6] if full_suite else []
-    )
+    assert [line for signal, line in hits if signal == "full-suite"] == ([6] if full_suite else [])
 
 
 def test_filtered_unittest_retains_generic_observation() -> None:
