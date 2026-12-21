@@ -46,6 +46,7 @@ def pair(
     now: datetime | None = None,
     ignored_policy: bool = False,
     prepare_maw: Callable[[Path], None] | None = None,
+    plan_factory: Callable[[Path], dict[str, Any]] | None = None,
 ) -> tuple[Path, Path, Path, dict[str, Any]]:
     donor = repository(
         tmp_path / "donor",
@@ -73,7 +74,8 @@ def pair(
         record_ledger=False,
     )
     assert result.meal_dir is not None
-    directory = initialize(result.meal_dir, PLAN, maw=maw)
+    plan = PLAN if plan_factory is None else plan_factory(maw)
+    directory = initialize(result.meal_dir, plan, maw=maw)
     menu = result.menu
     finding = {
         "key": "code.bounded-input",
