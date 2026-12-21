@@ -14,6 +14,7 @@ from .compare.candidates import Side
 from .errors import CrabError
 from .fetch.strict_committed_snapshot import CommittedSnapshot
 from .licensing.origin import ContentOrigin
+from .miners.ci import workflow_run_observations
 from .nutrients import Candidate
 from .typeutil import as_dict, as_list
 
@@ -62,10 +63,6 @@ _WORKFLOW = {
         r"(?:\bcmp\b.*\.csv\b|\.csv\b.*(?:read_bytes\(|\bcmp\b|--check\b)"
         r"|(?:assert\b|compare-object).{0,180}\.csv\b)"
     ),
-    "full-suite": (
-        r"^\s*(?:-\s*)?(?:run:\s*)?(?:uv run |poetry run )?(?:python(?:3)? -m )?"
-        r"(?:unittest discover\b|pytest\s*$)"
-    ),
     "pytest-command": (
         r"^\s*(?:-\s*)?(?:run:\s*)?(?:uv run |poetry run )?(?:python(?:3)? -m )?pytest\b"
     ),
@@ -78,6 +75,11 @@ _WORKFLOW = {
     "checkout": r"\buses:\s*actions/checkout@",
     "artifact-upload": r"\buses:\s*actions/upload-artifact@",
 }
+# A bare, literal run scalar is only a lead, not proof of test coverage.
+_FULL_SUITE_COMMAND = re.compile(
+    r"(?:uv run |poetry run )?(?:python(?:3)? -m )?(?:unittest discover|pytest)",
+    re.I,
+)
 _CONFIG = {
     "parallel-pytest": (
         r"(?:\bpytest\b|\baddopts\s*=)[^#]{0,160}(?:\s|['\"])"
@@ -162,10 +164,22 @@ def _matches(path: str, text: str) -> Iterator[tuple[str, int]]:
                     if re.search(pattern, line):
                         yield signal, number
         return
-    patterns = {**_WORKFLOW, **_CONFIG} if path.startswith(".github/workflows/") else _CONFIG
+    workflow = path.startswith(".github/workflows/")
+    patterns = {**_WORKFLOW, **_CONFIG} if workflow else _CONFIG
+    full_suite_lines = (
+        {
+            number
+            for number, command in workflow_run_observations(text)
+            if len(command) <= 2048 and _FULL_SUITE_COMMAND.fullmatch(command.strip())
+        }
+        if workflow
+        else set()
+    )
     for number, line in enumerate(text.split("\n"), 1):
         if len(line) > 2048:
             continue
+        if number in full_suite_lines:
+            yield "full-suite", number
         line = line.partition("#")[0]
         if path in ("tox.ini", "setup.cfg", "Makefile") and re.search(
             r"^\s*(?:commands(?:_pre)?\s*=\s*)?(?:python -m )?pytest\b", line
