@@ -557,6 +557,7 @@ def workflow_run_observations(text: str) -> list[tuple[int, str]]:
     Compose and charge the same bounded YAML graph as the CI miner; do not
     construct objects or expand aliases to recover an uncertain run location.
     """
+
     def direct_mapping(node: Node | None) -> dict[str, Node]:
         if not isinstance(node, MappingNode) or _raw_string_mapping(node) is None:
             return {}
@@ -573,7 +574,20 @@ def workflow_run_observations(text: str) -> list[tuple[int, str]]:
             return []
         _charge_yaml_expansion(root)
         observations: dict[int, str] = {}
-        for job in direct_mapping(direct_mapping(root).get("jobs")).values():
+        # PyYAML resolves the ordinary workflow key 'on' as a boolean.
+        # Inspect only the unambiguous jobs child at the root.
+        jobs = _raw_child(root, "jobs")
+        if not isinstance(root, MappingNode) or jobs is None:
+            return []
+        if not any(
+            isinstance(key, ScalarNode)
+            and key.value == "jobs"
+            and key.end_mark.index <= value.start_mark.index
+            and value is jobs
+            for key, value in root.value
+        ):
+            return []
+        for job in direct_mapping(jobs).values():
             steps = direct_mapping(job).get("steps")
             if not isinstance(steps, SequenceNode):
                 continue
