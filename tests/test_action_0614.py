@@ -157,6 +157,60 @@ def test_workers(tmp_path: Path, command: bytes, kind: str) -> None:
     assert "install-indirect" in dict(_matches("tools.py", "def install_package(p): pass"))
 
 
+
+@pytest.mark.parametrize(
+    ("step", "full_suite"),
+    [
+        ("      - run: python -m unittest discover\n", True),
+        ("      - run: uv run pytest\n", True),
+        ("      - run: 'python -m unittest discover'\n", True),
+        ("      - run: pytest # YAML comment\n", True),
+        ("      - run: python -m unittest discover -p 'test_*.py'\n", False),
+        ("      - run: python -m unittest discover --pattern=test_*.py\n", False),
+        ("      - run: python -m unittest discover -s tests/subset\n", False),
+        ("      - run: python -m unittest discover tests/subset\n", False),
+        ("      - run: python -m unittest discover $EXTRA_ARGS\n", False),
+        ("      - run: python -m unittest discover --help\n", False),
+        ("      - run: pytest tests/test_one.py -k smoke\n", False),
+        ("      - run: |\n          python -m unittest discover\n", True),
+        (
+            "      - run: >\n          python -m unittest discover\n"
+            "          -p 'test_*.py'\n",
+            False,
+        ),
+        (
+            "      - run: |\n          python -m unittest discover \\\n"
+            "            -p 'test_*.py'\n",
+            False,
+        ),
+        (
+            "      - run: python -m unittest discover\n"
+            "          -p 'test_*.py'\n",
+            False,
+        ),
+        ("      - name: pytest\n        run: echo ok\n", False),
+        ("      - name: &suite pytest\n        run: *suite\n", False),
+        ("      - run: pytest\n        run: pytest\n", False),
+    ],
+)
+def test_full_suite_requires_complete_literal_run(step: str, full_suite: bool) -> None:
+    workflow = "on: push\njobs:\n  unit:\n    runs-on: ubuntu-latest\n    steps:\n"
+    hits = list(_matches(".github/workflows/test.yml", workflow + step))
+    assert [line for signal, line in hits if signal == "full-suite"] == (
+        [6] if full_suite else []
+    )
+
+
+def test_filtered_unittest_retains_generic_observation() -> None:
+    workflow = (
+        "on: push\njobs:\n  unit:\n    runs-on: ubuntu-latest\n    steps:\n"
+        "      - run: python -m unittest discover -p 'test_one.py'\n"
+    )
+    hits = dict(_matches(".github/workflows/test.yml", workflow))
+    assert hits["test-command"] == 6
+    assert "full-suite" not in hits
+
+
 def test_partial_manifest_and_implicit_formatter(tmp_path: Path) -> None:
     deps = ",".join(f'"widget{n}"' for n in range(32))
     donor = {
