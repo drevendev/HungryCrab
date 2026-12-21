@@ -549,7 +549,6 @@ def _raw_string_mapping(node: Node | None) -> dict[str, Node] | None:
     return values
 
 
-
 def workflow_run_observations(text: str) -> list[tuple[int, str]]:
     """Read direct, unambiguous run scalars with their original source positions.
 
@@ -567,8 +566,9 @@ def workflow_run_observations(text: str) -> list[tuple[int, str]]:
             if isinstance(key, ScalarNode) and key.end_mark.index <= value.start_mark.index
         }
 
-    loader = yaml.SafeLoader(text)
+    loader: yaml.SafeLoader | None = None
     try:
+        loader = yaml.SafeLoader(text)
         root = loader.get_single_node()
         if root is None:
             return []
@@ -601,7 +601,8 @@ def workflow_run_observations(text: str) -> list[tuple[int, str]]:
     except (yaml.YAMLError, RecursionError, MemoryError):
         return []
     finally:
-        loader.dispose()
+        if loader is not None:
+            loader.dispose()
 
 
 def _included_platforms(matrix: dict[str, Any]) -> list[list[str]] | None:
