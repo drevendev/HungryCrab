@@ -549,6 +549,47 @@ def _raw_string_mapping(node: Node | None) -> dict[str, Node] | None:
     return values
 
 
+
+def workflow_run_observations(text: str) -> list[tuple[int, str]]:
+    """Read direct, unambiguous run scalars with their original source positions.
+
+    Values are inert internal observations, never commands to execute or publish.
+    Compose and charge the same bounded YAML graph as the CI miner; do not
+    construct objects or expand aliases to recover an uncertain run location.
+    """
+    def direct_mapping(node: Node | None) -> dict[str, Node]:
+        if not isinstance(node, MappingNode) or _raw_string_mapping(node) is None:
+            return {}
+        return {
+            key.value: value
+            for key, value in node.value
+            if isinstance(key, ScalarNode) and key.end_mark.index <= value.start_mark.index
+        }
+
+    loader = yaml.SafeLoader(text)
+    try:
+        root = loader.get_single_node()
+        if root is None:
+            return []
+        _charge_yaml_expansion(root)
+        observations: dict[int, str] = {}
+        for job in direct_mapping(direct_mapping(root).get("jobs")).values():
+            steps = direct_mapping(job).get("steps")
+            if not isinstance(steps, SequenceNode):
+                continue
+            for step in steps.value:
+                if not steps.start_mark.index <= step.start_mark.index < steps.end_mark.index:
+                    continue
+                command = direct_mapping(step).get("run")
+                if isinstance(command, ScalarNode) and command.tag == "tag:yaml.org,2002:str":
+                    observations[command.start_mark.line + 1] = command.value
+        return sorted(observations.items())
+    except (yaml.YAMLError, RecursionError, MemoryError):
+        return []
+    finally:
+        loader.dispose()
+
+
 def _included_platforms(matrix: dict[str, Any]) -> list[list[str]] | None:
     """Resolve small literal OS/runtime includes against the original combinations."""
     if "exclude" in matrix or "include" not in matrix:
