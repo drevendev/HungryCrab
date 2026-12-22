@@ -198,20 +198,19 @@ def test_full_suite_requires_complete_literal_run(step: str, full_suite: bool) -
     assert [line for signal, line in hits if signal == "full-suite"] == ([6] if full_suite else [])
 
 
-
 @pytest.mark.parametrize(
     ("steps", "expected"),
     [
         (
-            "      - &run run: echo ok\n"
-            "      - name: &suite pytest\n"
-            "        *run : *suite\n",
+            (
+                "      - &run run: echo ok\n"
+                "      - name: &suite pytest\n"
+                "        *run : *suite\n"
+            ),
             [],
         ),
         (
-            "      - &run run: echo ok\n"
-            "      - name: &suite pytest\n"
-            "      - *run : *suite\n",
+            "      - &run run: echo ok\n      - name: &suite pytest\n      - *run : *suite\n",
             [],
         ),
         ("      - &run run: echo ok\n      - *run : pytest\n", []),
@@ -219,10 +218,12 @@ def test_full_suite_requires_complete_literal_run(step: str, full_suite: bool) -
         ("      - run: pytest\n", [6]),
         ("      - run: pytest -k smoke\n", []),
         (
-            "      - name: &name check\n"
-            "        run: pytest\n"
-            "      - name: *name\n"
-            "        run: echo ok\n",
+            (
+                "      - name: &name check\n"
+                "        run: pytest\n"
+                "      - name: *name\n"
+                "        run: echo ok\n"
+            ),
             [7],
         ),
         ("      - &step {run: pytest}\n      - *step\n", []),
@@ -231,6 +232,23 @@ def test_full_suite_requires_complete_literal_run(step: str, full_suite: bool) -
 def test_full_suite_rejects_reused_yaml_path_nodes(steps: str, expected: list[int]) -> None:
     workflow = "on: push\njobs:\n  unit:\n    runs-on: ubuntu-latest\n    steps:\n"
     hits = list(_matches(".github/workflows/test.yml", workflow + steps))
+    assert [line for signal, line in hits if signal == "full-suite"] == expected
+
+
+@pytest.mark.parametrize(
+    ("separator", "expected"),
+    [("\n", [8]), ("\r\n", [8]), ("\x85", []), ("\u2028", []), ("\u2029", []), ("\r", [])],
+)
+def test_full_suite_requires_physical_git_line_positions(
+    separator: str, expected: list[int]
+) -> None:
+    workflow = (
+        "on: push\njobs:\n  unit:\n    runs-on: ubuntu-latest\n    steps:\n"
+        f"      # note{separator}      # second comment\n"
+        "      - run: pytest\n"
+        "      - run: echo ok\n"
+    )
+    hits = list(_matches(".github/workflows/test.yml", workflow))
     assert [line for signal, line in hits if signal == "full-suite"] == expected
 
 
