@@ -177,8 +177,10 @@ def test_workers(tmp_path: Path, command: bytes, kind: str) -> None:
             False,
         ),
         (
-            "      - run: |\n          python -m unittest discover \\\n"
-            "            -p 'test_*.py'\n",
+            (
+                "      - run: |\n          python -m unittest discover \\\n"
+                "            -p 'test_*.py'\n"
+            ),
             False,
         ),
         (
