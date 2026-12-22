@@ -557,6 +557,11 @@ def workflow_run_observations(text: str) -> list[tuple[int, str]]:
     construct objects or expand aliases to recover an uncertain run location.
     """
 
+    # PyYAML counts these separators as newlines, but the Action index uses
+    # physical LF-delimited Git lines. Refuse ambiguous positions; keep CRLF.
+    if re.search(r"[\x85\u2028\u2029]|\r(?!\n)", text):
+        return []
+
     # A composed alias reuses the anchor node, including its original marks.
     # Reject every multiply referenced node on an observed path: composition
     # cannot distinguish the direct occurrence from the aliases.
