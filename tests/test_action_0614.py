@@ -198,6 +198,42 @@ def test_full_suite_requires_complete_literal_run(step: str, full_suite: bool) -
     assert [line for signal, line in hits if signal == "full-suite"] == ([6] if full_suite else [])
 
 
+
+@pytest.mark.parametrize(
+    ("steps", "expected"),
+    [
+        (
+            "      - &run run: echo ok\n"
+            "      - name: &suite pytest\n"
+            "        *run : *suite\n",
+            [],
+        ),
+        (
+            "      - &run run: echo ok\n"
+            "      - name: &suite pytest\n"
+            "      - *run : *suite\n",
+            [],
+        ),
+        ("      - &run run: echo ok\n      - *run : pytest\n", []),
+        ("      - name: &suite pytest\n        run: *suite\n", []),
+        ("      - run: pytest\n", [6]),
+        ("      - run: pytest -k smoke\n", []),
+        (
+            "      - name: &name check\n"
+            "        run: pytest\n"
+            "      - name: *name\n"
+            "        run: echo ok\n",
+            [7],
+        ),
+        ("      - &step {run: pytest}\n      - *step\n", []),
+    ],
+)
+def test_full_suite_rejects_reused_yaml_path_nodes(steps: str, expected: list[int]) -> None:
+    workflow = "on: push\njobs:\n  unit:\n    runs-on: ubuntu-latest\n    steps:\n"
+    hits = list(_matches(".github/workflows/test.yml", workflow + steps))
+    assert [line for signal, line in hits if signal == "full-suite"] == expected
+
+
 def test_filtered_unittest_retains_generic_observation() -> None:
     workflow = (
         "on: push\njobs:\n  unit:\n    runs-on: ubuntu-latest\n    steps:\n"
