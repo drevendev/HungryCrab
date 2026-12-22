@@ -557,13 +557,25 @@ def workflow_run_observations(text: str) -> list[tuple[int, str]]:
     construct objects or expand aliases to recover an uncertain run location.
     """
 
+    # A composed alias reuses the anchor node, including its original marks.
+    # Reject every multiply referenced node on an observed path: composition
+    # cannot distinguish the direct occurrence from the aliases.
+    reused: set[int] = set()
+
     def direct_mapping(node: Node | None) -> dict[str, Node]:
-        if not isinstance(node, MappingNode) or _raw_string_mapping(node) is None:
+        if (
+            not isinstance(node, MappingNode)
+            or id(node) in reused
+            or _raw_string_mapping(node) is None
+        ):
             return {}
         return {
             key.value: value
             for key, value in node.value
-            if isinstance(key, ScalarNode) and key.end_mark.index <= value.start_mark.index
+            if isinstance(key, ScalarNode)
+            and id(key) not in reused
+            and id(value) not in reused
+            and key.end_mark.index <= value.start_mark.index
         }
 
     loader: yaml.SafeLoader | None = None
@@ -573,6 +585,17 @@ def workflow_run_observations(text: str) -> list[tuple[int, str]]:
         if root is None:
             return []
         _charge_yaml_expansion(root)
+        # Walk the bounded graph, not its expanded alias tree.
+        seen: set[int] = set()
+        stack = [root]
+        while stack:
+            node = stack.pop()
+            identity = id(node)
+            if identity in seen:
+                reused.add(identity)
+                continue
+            seen.add(identity)
+            stack.extend(_yaml_children(node))
         observations: dict[int, str] = {}
         # PyYAML resolves the ordinary workflow key 'on' as a boolean.
         # Inspect only the unambiguous jobs child at the root.
@@ -582,6 +605,8 @@ def workflow_run_observations(text: str) -> list[tuple[int, str]]:
         if not any(
             isinstance(key, ScalarNode)
             and key.value == "jobs"
+            and id(key) not in reused
+            and id(value) not in reused
             and key.end_mark.index <= value.start_mark.index
             and value is jobs
             for key, value in root.value
