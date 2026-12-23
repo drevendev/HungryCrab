@@ -216,6 +216,14 @@ def _card(
         receiving = index.receiving(probe)
     elif key == "ci.windows-runner":
         receiving = index.target.pick("csv-output-check", "full-suite", signal)
+    elif key.startswith("tooling.formatter."):
+        receiving = index.target.pick(
+            "tooling.formatter.ruff-format", "tooling.formatter.black", "tooling.formatter.isort"
+        )
+    elif key.startswith("tooling.linter."):
+        receiving = index.target.pick("ci.runs-lint", "tooling.linter.ruff")
+    elif key in ("tooling.type_checker.mypy", "tooling.pre-commit"):
+        receiving = index.target.pick(key)
     elif signal == "test-command":
         receiving = index.target.pick("full-suite", "pytest-command", signal)
     else:
