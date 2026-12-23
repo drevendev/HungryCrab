@@ -202,11 +202,7 @@ def test_full_suite_requires_complete_literal_run(step: str, full_suite: bool) -
     ("steps", "expected"),
     [
         (
-            (
-                "      - &run run: echo ok\n"
-                "      - name: &suite pytest\n"
-                "        *run : *suite\n"
-            ),
+            ("      - &run run: echo ok\n      - name: &suite pytest\n        *run : *suite\n"),
             [],
         ),
         (
