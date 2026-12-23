@@ -258,12 +258,24 @@ def test_filtered_unittest_retains_generic_observation() -> None:
     assert "full-suite" not in hits
 
 
-def test_partial_manifest_and_implicit_formatter(tmp_path: Path) -> None:
+@pytest.mark.parametrize("with_unrelated_tests", [False, True])
+def test_partial_manifest_and_implicit_formatter(
+    tmp_path: Path, with_unrelated_tests: bool
+) -> None:
     deps = ",".join(f'"widget{n}"' for n in range(32))
     donor = {
         "pyproject.toml": f'[project]\nname="app"\ndependencies=[{deps}]\n[tool.ruff]\n'.encode()
     }
     target = {"pyproject.toml": b'[project]\nname="demo"\n'}
+    if with_unrelated_tests:
+        workflow = b"on: push\njobs:\n  unit:\n    runs-on: ubuntu-latest\n    steps:\n"
+        target[".github/workflows/ci.yml"] = (
+            workflow + b"      - run: python -m unittest discover -p 'test_one.py'\n"
+        )
+        target[".github/workflows/smoke.yml"] = (
+            workflow + b"      - run: pytest tests/test_one.py -k smoke\n"
+        )
+        target[".github/workflows/general.yml"] = workflow + b"      - run: pytest\n"
     doc = _wire(_pair(tmp_path, donor, target))
     cards = expanded_cards(doc)
     group = next(c for c in cards if c["id"].endswith("python.others"))
@@ -272,6 +284,8 @@ def test_partial_manifest_and_implicit_formatter(tmp_path: Path) -> None:
     tool = next(c for c in cards if c["id"].endswith("ruff-format"))
     assert tool["sources"][0]["signal"] == "ruff-configuration"
     assert tool["target_reason"] == "unobserved"
+    assert tool["target_status"] == "unresolved"
+    assert tool["receiving"] == []
 
 
 @pytest.mark.parametrize("with_other", [False, True])
