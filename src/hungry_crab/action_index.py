@@ -102,16 +102,17 @@ _CONFIG = {
 }
 # Workflow tool leads must come from an actual, unambiguous run scalar,
 # not a step name, environment variable, comment, or echoed tool name.
+# Horizontal shell whitespace only: decoded literal YAML can preserve newlines.
 _WORKFLOW_TOOL_COMMANDS = {
-    "ci.runs-lint": r"(?:ruff\s+check|flake8|eslint|pylint|pre-commit\s+run)",
-    "tooling.linter.ruff": r"ruff\s+check",
-    "tooling.formatter.ruff-format": r"ruff\s+format",
+    "ci.runs-lint": r"(?:ruff[ \t]+check|flake8|eslint|pylint|pre-commit[ \t]+run)",
+    "tooling.linter.ruff": r"ruff[ \t]+check",
+    "tooling.formatter.ruff-format": r"ruff[ \t]+format",
     "tooling.formatter.black": r"black",
     "tooling.formatter.isort": r"isort",
     "tooling.type_checker.mypy": r"mypy",
-    "tooling.pre-commit": r"pre-commit\s+run",
+    "tooling.pre-commit": r"pre-commit[ \t]+run",
 }
-_TOOL_PREFIX = r"(?:(?:uv run(?: --locked)?|poetry run|python(?:3)? -m)\s+)*"
+_TOOL_PREFIX = r"(?:(?:uv run(?: --locked)?|poetry run|python(?:3)? -m)[ \t]+)*"
 
 _CONFIG_NAMES = {
     "pyproject.toml",
@@ -193,7 +194,7 @@ def _matches(path: str, text: str) -> Iterator[tuple[str, int]]:
         command = workflow_commands.get(number, "").strip()
         if command and len(command) <= 2048:
             for signal, pattern in _WORKFLOW_TOOL_COMMANDS.items():
-                if re.match(_TOOL_PREFIX + pattern + r"(?:\s|$)", command):
+                if re.match(_TOOL_PREFIX + pattern + r"(?:[ \t\r\n]|$)", command):
                     yield signal, number
         line = line.partition("#")[0]
         if path in ("tox.ini", "setup.cfg", "Makefile") and re.search(
