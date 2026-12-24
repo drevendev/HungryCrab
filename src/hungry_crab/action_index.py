@@ -100,6 +100,19 @@ _CONFIG = {
     "tooling.pre-commit": r"\bpre-commit\b",
     "dependency-group": r"^\s*\[(?:dependency-groups|project(?:\.optional-dependencies)?)\]",
 }
+# Workflow tool leads must come from an actual, unambiguous run scalar,
+# not a step name, environment variable, comment, or echoed tool name.
+_WORKFLOW_TOOL_COMMANDS = {
+    "ci.runs-lint": r"(?:ruff\s+check|flake8|eslint|pylint|pre-commit\s+run)",
+    "tooling.linter.ruff": r"ruff\s+check",
+    "tooling.formatter.ruff-format": r"ruff\s+format",
+    "tooling.formatter.black": r"black",
+    "tooling.formatter.isort": r"isort",
+    "tooling.type_checker.mypy": r"mypy",
+    "tooling.pre-commit": r"pre-commit\s+run",
+}
+_TOOL_PREFIX = r"(?:(?:uv run(?: --locked)?|poetry run|python(?:3)? -m)\s+)*"
+
 _CONFIG_NAMES = {
     "pyproject.toml",
     "pytest.ini",
@@ -166,26 +179,30 @@ def _matches(path: str, text: str) -> Iterator[tuple[str, int]]:
         return
     workflow = path.startswith(".github/workflows/")
     patterns = {**_WORKFLOW, **_CONFIG} if workflow else _CONFIG
-    full_suite_lines = (
-        {
-            number
-            for number, command in workflow_run_observations(text)
-            if len(command) <= 2048 and _FULL_SUITE_COMMAND.fullmatch(command.strip())
-        }
-        if workflow
-        else set()
-    )
+    workflow_commands = dict(workflow_run_observations(text)) if workflow else {}
+    full_suite_lines = {
+        number
+        for number, command in workflow_commands.items()
+        if len(command) <= 2048 and _FULL_SUITE_COMMAND.fullmatch(command.strip())
+    }
     for number, line in enumerate(text.split("\n"), 1):
         if len(line) > 2048:
             continue
         if number in full_suite_lines:
             yield "full-suite", number
+        command = workflow_commands.get(number, "").strip()
+        if command and len(command) <= 2048:
+            for signal, pattern in _WORKFLOW_TOOL_COMMANDS.items():
+                if re.match(_TOOL_PREFIX + pattern + r"(?:\s|$)", command):
+                    yield signal, number
         line = line.partition("#")[0]
         if path in ("tox.ini", "setup.cfg", "Makefile") and re.search(
             r"^\s*(?:commands(?:_pre)?\s*=\s*)?(?:python -m )?pytest\b", line
         ):
             yield "pytest-command", number
         for signal, pattern in patterns.items():
+            if workflow and signal in _WORKFLOW_TOOL_COMMANDS:
+                continue
             if signal == "csv-output-check" and not re.search(
                 r"^\s*(?:-\s*)?(?:run:\s*)?(?:cmp|assert|compare-object|python(?:3)?)\b", line, re.I
             ):
