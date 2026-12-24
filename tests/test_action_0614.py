@@ -271,6 +271,31 @@ def test_filtered_unittest_retains_generic_observation() -> None:
         ("      - run: python -m mypy src\n", {"tooling.type_checker.mypy"}),
         ("      - run: pre-commit run --all-files\n", {"ci.runs-lint", "tooling.pre-commit"}),
         ("      - name: &tool black\n        run: *tool\n", set()),
+        ("      - run: |\n          ruff\n          check .\n", set()),
+        ("      - run: |\n          ruff\n          format .\n", set()),
+        ("      - run: |\n          pre-commit\n          run --all-files\n", set()),
+        ("      - run: |\n          uv run\n          ruff check .\n", set()),
+        ("      - run: |\n          python -m\n          mypy src\n", set()),
+        ("      - run: |\n          poetry run\n          black .\n", set()),
+        (
+            "      - run: |\n          ruff check .\n          echo ok\n",
+            {"ci.runs-lint", "tooling.linter.ruff"},
+        ),
+        (
+            "      - run: >\n          ruff\n          check .\n",
+            {"ci.runs-lint", "tooling.linter.ruff"},
+        ),
+        ("      - run: |\n          ruff format .\n", {"tooling.formatter.ruff-format"}),
+        (
+            "      - run: |\n          pre-commit run --all-files\n",
+            {"ci.runs-lint", "tooling.pre-commit"},
+        ),
+        (
+            "      - run: |\n          uv run ruff check .\n",
+            {"ci.runs-lint", "tooling.linter.ruff"},
+        ),
+        ("      - run: |\n          python -m mypy src\n", {"tooling.type_checker.mypy"}),
+        ("      - run: |\n          poetry run black .\n", {"tooling.formatter.black"}),
     ],
 )
 def test_workflow_tooling_requires_run_scalar(step: str, expected: set[str]) -> None:
