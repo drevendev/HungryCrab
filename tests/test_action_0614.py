@@ -258,6 +258,31 @@ def test_filtered_unittest_retains_generic_observation() -> None:
     assert "full-suite" not in hits
 
 
+@pytest.mark.parametrize(
+    ("step", "expected"),
+    [
+        ("      - name: black mypy ruff check\n        run: echo ok\n", set()),
+        ("      - run: echo black mypy ruff check\n", set()),
+        ("      - run: black-check .\n", set()),
+        ("      - run: uv run --locked ruff check .\n", {"ci.runs-lint", "tooling.linter.ruff"}),
+        ("      - run: ruff format --check .\n", {"tooling.formatter.ruff-format"}),
+        ("      - run: black --check .\n", {"tooling.formatter.black"}),
+        ("      - run: isort --check-only .\n", {"tooling.formatter.isort"}),
+        ("      - run: python -m mypy src\n", {"tooling.type_checker.mypy"}),
+        ("      - run: pre-commit run --all-files\n", {"ci.runs-lint", "tooling.pre-commit"}),
+        ("      - name: &tool black\n        run: *tool\n", set()),
+    ],
+)
+def test_workflow_tooling_requires_run_scalar(step: str, expected: set[str]) -> None:
+    workflow = "on: push\njobs:\n  unit:\n    runs-on: ubuntu-latest\n    steps:\n"
+    hits = {
+        signal
+        for signal, _ in _matches(".github/workflows/test.yml", workflow + step)
+        if signal.startswith("tooling.") or signal == "ci.runs-lint"
+    }
+    assert hits == expected
+
+
 @pytest.mark.parametrize("with_unrelated_tests", [False, True])
 def test_partial_manifest_and_implicit_formatter(
     tmp_path: Path, with_unrelated_tests: bool
