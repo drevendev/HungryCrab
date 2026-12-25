@@ -7,6 +7,12 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed
+
+- Ground Action Crabbing workflow tooling recommendations in observed run commands,
+  not step names, echoed tool names or arguments split across shell command boundaries.
+  Distinguish Ruff lint and format commands (#824, #829).
+
 ## [0.6.14] - 2026-12-20
 
 ### Action Crabbing
