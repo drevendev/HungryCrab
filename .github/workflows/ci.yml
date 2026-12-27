@@ -404,7 +404,7 @@ jobs:
       - run: uv run crab digest . --maw . --out digest-out --maw-license MIT --fail-on-miner-error --fail-on-loss
       - name: Maw policy at the supported PyYAML floor
         run: |
-          uv pip install --no-deps pyyaml==6.0.2
+          uv pip install --no-deps pyyaml==6.0.5
           uv run --no-sync pytest tests/test_maw_config.py tests/test_manual_scoring_patch.py tests/test_publication_policy.py tests/test_loop_hardening.py -q
 
   install:
