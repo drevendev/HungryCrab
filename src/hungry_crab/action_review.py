@@ -8,7 +8,7 @@ from collections import Counter
 from pathlib import Path
 from typing import Any
 
-from .action_contract import LEGACY, SCHEMA, expanded_cards, require, validate_projection
+from .action_contract import LEGACY, PAIRED, SCHEMA, expanded_cards, require, validate_projection
 from .action_order import LIMITS, digest, encode, parse_order
 from .errors import CrabError
 
@@ -18,7 +18,7 @@ def verified_cards(review: dict[str, Any], fingerprint: str, sha256: str) -> lis
     order = parse_order(encode(result["order"]))
     receipt = review["receipt"]
     require(
-        result["schema"] in (LEGACY, SCHEMA)
+        result["schema"] in (LEGACY, PAIRED, SCHEMA)
         and result["status"] == "complete"
         and result["attempt"] == 1
         and result["rights"]["transfer"] == "hold"

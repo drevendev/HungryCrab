@@ -469,6 +469,10 @@ class ArchitectureMiner:
             "available": bool(code),
             "files_scanned": len(code),
             "files_eligible": eligible_files,
+            "import_files_parsed": len(import_specs),
+            "import_languages": sorted(
+                {f.language for f in code if f.language and f.path in import_specs}
+            ),
             "truncated": truncated,
             "lexical_uncertain_files": lexical_uncertain_files,
             "languages": sorted({f.language or "" for f in code if f.language}),
@@ -533,8 +537,15 @@ class ArchitectureMiner:
             indexed += f" of {data['files_eligible']} eligible (truncated)"
         summary.kv(
             [
-                ("Code files indexed", indexed),
+                ("Code files scanned", indexed),
                 ("Languages", ", ".join(data["languages"])),
+                (
+                    "Import parser coverage",
+                    (
+                        f"{data['import_files_parsed']}/{data['files_scanned']} scanned files "
+                        f"({', '.join(data['import_languages']) or 'none'})"
+                    ),
+                ),
                 (
                     "Functions / classes / exports",
                     f"{totals['functions']} / {totals['classes']} / {totals['exports']}",

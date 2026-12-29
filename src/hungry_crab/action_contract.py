@@ -6,6 +6,7 @@ import re
 from typing import Any
 from urllib.parse import quote
 
+from .action_operations import BY_ID
 from .action_order import LIMITS, Order, digest, encode
 from .actions_request import PinnedRepository
 from .errors import CrabError
@@ -59,7 +60,8 @@ def _links(pin: PinnedRepository, links: list[dict[str, Any]], *, observed: bool
 
 
 LEGACY = "hungry-crab.action-result/2"
-SCHEMA = "hungry-crab.action-result/3"
+PAIRED = "hungry-crab.action-result/3"
+SCHEMA = "hungry-crab.action-result/4"
 _TARGETS = {
     "crab:tests:tests.install-variants": {"install-command", "two-install-pairs"},
     "crab:tests:tests.parallel-pytest": {"pytest-command"},
@@ -124,7 +126,7 @@ def compact_cards(cards: list[dict[str, Any]]) -> list[dict[str, Any]]:
 def expanded_cards(result: dict[str, Any]) -> list[dict[str, Any]]:
     cards: list[dict[str, Any]] = result["candidates"]
     require(isinstance(cards, list), "candidate list")
-    if result.get("schema") == SCHEMA:
+    if result.get("schema") in (PAIRED, SCHEMA):
         return _cards(cards, expand=True)
     return cards
 
@@ -134,8 +136,24 @@ def _diagnostics(order: Order, result: dict[str, Any], cards: list[dict[str, Any
     counts = probes["outcomes"]
     install = probes["install"]
     workers = probes["workers"]
+    extended = result["schema"] == SCHEMA
+    expected = {"outcomes", "install", "workers", "withheld"}
+    known = set(_TARGETS)
+    if extended:
+        expected.add("definitions")
+        known.update(BY_ID)
+        definitions = probes.get("definitions")
+        require(
+            isinstance(definitions, dict)
+            and set(definitions) == {"prey", "maw"}
+            and all(
+                value in ("unseen", "unresolved", "ambiguous", "unsupported", "composite")
+                for value in definitions.values()
+            ),
+            "Action definition scope",
+        )
     require(
-        set(probes) == {"outcomes", "install", "workers", "withheld"}
+        set(probes) == expected
         and set(install) == {"build", "install", "pairs"}
         and install["build"] in ("build-backend", "build-wrapper", "unseen")
         and install["install"] in ("direct", "indirect", "unseen")
@@ -161,11 +179,11 @@ def _diagnostics(order: Order, result: dict[str, Any], cards: list[dict[str, Any
             "unresolved",
         }
         and all(type(v) is int and v > 0 for v in counts.values())
-        and sum(counts.values()) == len(_TARGETS)
+        and sum(counts.values()) == len(known)
         and type(probes["withheld"]) is int
         and 0 <= probes["withheld"] <= result["hidden"]
         and counts.get("paired", 0) + counts.get("unresolved", 0)
-        == probes["withheld"] + sum(c["id"] in _TARGETS for c in cards),
+        == probes["withheld"] + sum(c["id"] in known for c in cards),
         "probe counts",
     )
     for role, pin in (("prey", order.pair.prey), ("maw", order.pair.maw)):
@@ -236,7 +254,46 @@ def _diagnostics(order: Order, result: dict[str, Any], cards: list[dict[str, Any
             "target reason",
         )
         signals = {link["signal"] for link in card["receiving"]}
-        if key in _TARGETS:
+        if extended and key in BY_ID:
+            op = BY_ID[key]
+            sources = card["sources"]
+            targets = card["receiving"]
+            require(
+                card["prey_state"] in op.sources
+                and 0 < len(sources) <= 3
+                and card["source_reason"] == "complete"
+                and (
+                    not card["prey_state"].startswith("action-dist-")
+                    or (
+                        probes["definitions"]["prey"] == "composite"
+                        and all(link["path"] in ("action.yml", "action.yaml") for link in sources)
+                    )
+                )
+                and all(
+                    link.get("scope") == "observation" and link.get("signal") == card["prey_state"]
+                    for link in sources
+                ),
+                "operation source",
+            )
+            require(
+                card["target_status"] == "mechanism"
+                and 0 < len(targets) <= 3
+                and targets[0]["signal"] == card["maw_state"]
+                and card["maw_state"] in op.targets
+                and all(
+                    link["signal"] == card["maw_state"]
+                    or (
+                        op.companion
+                        and pos == 1
+                        and link["signal"] == op.companion
+                        and link["path"] == targets[0]["path"]
+                        and link["file_sha256"] == targets[0]["file_sha256"]
+                    )
+                    for pos, link in enumerate(targets)
+                ),
+                "operation target",
+            )
+        elif key in _TARGETS:
             require(
                 signals <= _TARGETS[key]
                 and ("inline-span" not in signals or signals == {"inline-span"})
@@ -249,7 +306,7 @@ def _diagnostics(order: Order, result: dict[str, Any], cards: list[dict[str, Any
 
 def validate_projection(order: Order, result: dict[str, Any]) -> None:
     cards = expanded_cards(result)
-    if result.get("schema") == SCHEMA:
+    if result.get("schema") in (PAIRED, SCHEMA):
         _diagnostics(order, result, cards)
     seen = set()
     ranks = []
