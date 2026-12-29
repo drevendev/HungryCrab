@@ -25,7 +25,7 @@ from ..licensing.origin import ContentOrigin
 from ..miners.ci_tools import LINT_TOOLS, TEST_TOOLS
 from ..miners.inventory import BUILD_OUTPUT_DIRS, CORPUS_DIRS, VENDORED_DIRS
 from ..nutrients import Candidate, Evidence, slugify
-from ..safety import is_suspicious
+from ..safety import is_suspicious, safe_name
 from ..typeutil import as_dict, as_list
 from .rules import NOTABLE_DEPS, TEST_KIND_TRAITS, TOOL_ECOSYSTEM, TRAIT_RULES, TraitRule
 
@@ -792,19 +792,42 @@ def test_candidates(prey: Side, maw: Side) -> list[Candidate]:
         )
     prey_threshold = prey.trait("coverage_threshold")
     if (
-        isinstance(prey_threshold, int)
+        type(prey_threshold) is int
+        and 0 < prey_threshold <= 100
         and _truthy(maw.trait("coverage_configured"))
         and not _truthy(maw.trait("coverage_threshold"))
     ):
+        witness = as_dict(as_dict(prey.testing.get("coverage")).get("minimum_observation"))
+        path = witness.get("path")
+        observed = (
+            isinstance(path, str)
+            and path in as_list(prey.inventory.get("evidence_files"))
+            and type(witness.get("line")) is int
+            and witness["line"] > 0
+            and witness.get("signal") in ("coverage-minimum-setting", "coverage-minimum-command")
+        )
+        scope = (
+            "pytest command flag"
+            if witness.get("signal") == "coverage-minimum-command"
+            else "coverage configuration"
+        )
         out.append(
             Candidate(
                 category="tests",
                 origin=ContentOrigin.LICENSED.value,
                 key="tests.coverage-threshold",
-                title=f"Fail CI below a coverage threshold ({prey_threshold}%)",
-                what=f"{prey.label} enforces {prey_threshold}% coverage",
-                prey_state=f"{prey_threshold}%",
-                maw_state="coverage measured, no threshold",
+                title=f"Review a possible {prey_threshold}% coverage minimum",
+                what=(
+                    f"{prey.label} has a {prey_threshold}% value in a {scope}. "
+                    "Verify its scope and whether CI enforces it."
+                    if observed
+                    else f"Unverified {prey_threshold}% coverage lead. Check the active setting "
+                    "and command before proposing a minimum."
+                ),
+                prey_state=f"{prey_threshold}% ({scope if observed else 'unverified'})",
+                maw_state="coverage signal, no minimum observed",
+                evidence=[prey.evidence(str(path))] if observed else [],
+                trace={"minimum_observation": witness} if observed else {},
                 serve_as="pr",
                 effort="S",
                 risk="low",
@@ -1141,6 +1164,23 @@ def architecture_candidates(prey: Side, maw: Side) -> list[Candidate]:
             coverage = f" (sampled {scanned}/{eligible} eligible code files; incomplete coverage)"
         else:
             coverage = " (incomplete coverage; eligible file count unknown)"
+    parsed = prey.architecture.get("import_files_parsed")
+    total = prey.architecture.get("files_scanned")
+    languages = as_list(prey.architecture.get("import_languages"))
+    primary = prey.trait("primary_language")
+    if (
+        type(parsed) is int
+        and type(total) is int
+        and 0 <= parsed <= total
+        and (parsed < total or (primary and primary not in languages))
+    ):
+        included = ", ".join(safe_name(lang) for lang in languages) or "unknown"
+        coverage += f" (import parsers covered {parsed}/{total} scanned files: {included}"
+        if primary and primary not in languages:
+            coverage += f", primary language {safe_name(primary)} outside the parsed subset"
+        coverage += ")"
+    if len(hubs) > 3:
+        coverage += f" (source links limited to 3 of {len(hubs)} named hubs)"
     return [
         Candidate(
             category="architecture",
@@ -1155,6 +1195,7 @@ def architecture_candidates(prey: Side, maw: Side) -> list[Candidate]:
             risk="low",
             value=0.4,
             evidence=[prey.evidence(str(h.get("path"))) for h in hubs[:3]],
+            trace={"group_partial": True} if len(hubs) > 3 else {},
             tags=["architecture"],
         )
     ]

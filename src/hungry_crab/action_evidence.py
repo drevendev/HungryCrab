@@ -126,6 +126,10 @@ def _witnesses(result: CompareResult, paths: set[str]) -> dict[str, list[str]]:
 
 
 _CHECKS = {
+    "tests.coverage-threshold": (
+        "tests.coverage",
+        "Check which minimum is active for this coverage invocation and test a below-limit run.",
+    ),
     "ci.windows-runner": (
         "test-command",
         "Run this suite on Windows and compare the same fixtures, paths and output bytes.",
@@ -200,6 +204,24 @@ def _card(
         if any(link["path"] == path for link in links):
             continue
         witness = source_link(snapshot, url, path, candidate.key) if path in admitted else None
+        if witness and key == "tests.coverage-threshold":
+            minimum = as_dict(candidate.trace.get("minimum_observation"))
+            number = minimum.get("line")
+            if (
+                minimum.get("path") != path
+                or type(number) is not int
+                or not 1 <= number <= witness["last"]
+                or index.source.checksums.get(path) != witness["file_sha256"]
+            ):
+                unresolved = True
+                continue
+            witness.update(
+                first=number,
+                last=number,
+                scope="observation",
+                signal=minimum["signal"],
+                url=f"{witness['url'].partition('#')[0]}#L{number}-L{number}",
+            )
         if witness:
             links.append(witness)
         else:
@@ -363,6 +385,11 @@ def evidence(
             "Paired checks · "
             + ", ".join(f"{key} {count}" for key, count in sorted(diagnostics["outcomes"].items()))
             + f" · withheld {diagnostics['withheld']}."
+        )
+        summary.line(
+            "Root Action definitions (prey/maw) · "
+            + " / ".join(diagnostics["definitions"].values())
+            + ". Only static, supported steps are indexed. A definition is not a run."
         )
         summary.line(
             "Build and install · "
