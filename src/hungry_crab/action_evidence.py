@@ -8,7 +8,7 @@ from typing import Any
 from urllib.parse import quote
 
 from .action_contract import reference
-from .action_index import PairIndex, matrices
+from .action_index import PairIndex, auxiliary_path, matrices
 from .action_order import digest
 from .compare import CompareResult
 from .compare.render import gap_doc
@@ -190,6 +190,16 @@ def _card(
     key = candidate.key
     probe = index.probes.get(key)
     paths = [item.path for item in candidate.evidence] or hygiene.get(key, [])
+    hubs: dict[str, int] | None = None
+    if candidate.category == "architecture" and key.endswith(".raw"):
+        declared = hygiene["architecture.hubs"]
+        paths = sorted(declared, key=lambda p: (p not in admitted, auxiliary_path(p)))[:3]
+        hubs = {
+            "declared": len(declared),
+            "selected": len(paths),
+            "resolved": sum(p in admitted for p in paths),
+            "usable": 0,
+        }
     if key.startswith("deps.") and key.endswith(".others"):
         paths = as_list(candidate.trace.get("group_manifests"))
     links = index.source.pick(candidate.prey_state if probe else key)
@@ -226,6 +236,9 @@ def _card(
             links.append(witness)
         else:
             unresolved = True
+    if hubs is not None:
+        hubs["usable"] = len(links)
+        unresolved = hubs["usable"] < hubs["declared"]
     signal, check = _CHECKS.get(key, ("", ""))
     if probe:
         signal, check = probe.target, probe.check
@@ -279,6 +292,7 @@ def _card(
     )
     return {
         "id": candidate.id,
+        **({"hubs": hubs} if hubs is not None else {}),
         "title": candidate.title,
         "what": candidate.what,
         "prey_state": candidate.prey_state,
@@ -319,6 +333,10 @@ def evidence(
     readme = as_dict(result.prey.docs.get("readme")).get("path")
     hygiene = {
         **_witnesses(result, paths),
+        "architecture.hubs": [
+            str(as_dict(hub).get("path"))
+            for hub in as_list(as_dict(result.prey.architecture.get("graph")).get("hubs"))[:5]
+        ],
         "hygiene.readme": [readme] if isinstance(readme, str) and readme in paths else [],
         "hygiene.gitignore": [p for p in paths if p.lower() == ".gitignore"],
         "hygiene.license": [
@@ -391,6 +409,14 @@ def evidence(
             + " / ".join(diagnostics["definitions"].values())
             + ". Only static, supported steps are indexed. A definition is not a run."
         )
+        if view is menu:
+            for key, check in sorted(diagnostics["checks"].items()):
+                summary.line(
+                    f"- {key} · {check['outcome']} · "
+                    f"source {check['source']}, target {check['target']}"
+                )
+            if diagnostics["withheld"]:
+                summary.line("Only visible checks are named to protect withheld identities.")
         summary.line(
             "Build and install · "
             + " / ".join(diagnostics["install"].values())
@@ -408,6 +434,10 @@ def evidence(
         section = menu.section(safe_name(card["title"]))
         section.line(f"{safe_name(card['id'])} · {card['mode']} · transfer held")
         section.line(safe_name(card["what"]))
+        if "hubs" in card:
+            section.line(
+                "Hub links · " + ", ".join(f"{key} {count}" for key, count in card["hubs"].items())
+            )
         if any(link.get("signal") == "ruff-configuration" for link in card["sources"]):
             section.line("Formatter inferred from configuration. Confirm actual use.")
         if card["check"] != card["what"]:

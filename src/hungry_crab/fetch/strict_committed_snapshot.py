@@ -15,7 +15,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 
-from ..errors import CrabError
+from ..errors import CrabError, SnapshotLimitError
 from .strict_commit import parse_commit_root
 from .strict_materialization import StrictSnapshot, stage_snapshot
 from .strict_object import verify_object_identity
@@ -67,7 +67,7 @@ def stage_committed_snapshot(
     def remaining_time() -> float:
         remaining = deadline - time.monotonic()
         if remaining <= 0:
-            raise CrabError("strict committed snapshot exceeds its deadline")
+            raise SnapshotLimitError("strict committed snapshot exceeds its deadline")
         return remaining
 
     def bounded_reader(oid: str, limit: int, timeout: float) -> tuple[str, bytes]:
@@ -77,7 +77,7 @@ def stage_committed_snapshot(
 
     kind, payload = bounded_reader(commit_oid, max_commit_bytes, remaining_time())
     if len(payload) > max_commit_bytes:
-        raise CrabError("strict committed snapshot exceeds its commit byte limit")
+        raise SnapshotLimitError("strict committed snapshot exceeds its commit byte limit")
     verify_object_identity(
         payload, expected_oid=commit_oid, expected_kind="commit", actual_kind=kind
     )

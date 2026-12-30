@@ -5,7 +5,7 @@ Signals are ordered by specificity. A matching pair locates a check, never a def
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 
 @dataclass(frozen=True)
@@ -22,7 +22,7 @@ class Operation:
         return f"crab:{self.key.partition('.')[0]}:{self.key}"
 
 
-OPERATIONS = (
+_V4_OPERATIONS = (
     Operation(
         "code.output-publication",
         ("atomic-replace",),
@@ -124,5 +124,61 @@ OPERATIONS = (
     ),
 )
 
+V4_BY_ID = {op.id: op for op in _V4_OPERATIONS}
+_REFINED = {
+    "code.url-components": ("url-local", ""),
+    "code.git-range": ("range-diff", "range-history"),
+}
+
+
+def _current(op: Operation) -> Operation:
+    if op.key == "code.table-projection":
+        return replace(op, targets=("table-assembly", "table-row"))
+    if op.key in _REFINED:
+        primary, companion = _REFINED[op.key]
+        return replace(op, targets=(primary,), companion=companion)
+    return op
+
+
+OPERATIONS = (
+    *map(_current, _V4_OPERATIONS),
+    Operation(
+        "code.history-cap",
+        ("git-revert", "git-history"),
+        ("limited-diff",),
+        "Check whether a capped history can describe the entire diff",
+        "A commit count limit may truncate the history. Check for an overflow guard. "
+        "Exercise the last accepted range and the first rejected one. Include a partial "
+        "revert crossing the boundary. Never infer complete coverage from the endpoints.",
+        "limited-history",
+    ),
+    Operation(
+        "code.process-streams",
+        ("separate-pipes",),
+        ("separate-pipes",),
+        "Verify independent child output streams under backpressure",
+        "Have an owned child fill one pipe before writing a marker on the other. "
+        "Reverse the order and exceed each stream limit independently. Check bounded "
+        "termination, cleanup and rejection of partial output without mixing channels.",
+    ),
+    Operation(
+        "code.archive-members",
+        ("archive-policy", "archive-members"),
+        ("archive-policy",),
+        "Check required and excluded archive members by path",
+        "Replace one required member with a same-count sibling. Exercise an excluded "
+        "root component, a same-prefix sibling and a nested occurrence separately. "
+        "Compare missing and forbidden paths in an owned fixture.",
+        "archive-members",
+    ),
+    Operation(
+        "code.diff-fragments",
+        ("diff-hunk", "diff-fragment"),
+        ("diff-fragment",),
+        "Check fragment boundaries against the original diff",
+        "Reassemble a multi-file UTF-8 diff split at hunk boundaries. Check offsets, "
+        "context, path changes and omissions. A dropped or repeated fragment must fail.",
+    ),
+)
 BY_KEY = {op.key: op for op in OPERATIONS}
 BY_ID = {op.id: op for op in OPERATIONS}

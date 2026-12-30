@@ -179,12 +179,13 @@ def test_actual_table_row_and_timings() -> None:
         "cells = _align_column(values, 'left')\n"
         "rows.append(\n"
         "    f'| {name} | ' + ' | '.join(cells) + ' |')\n"
-        "ordered = sorted(items, key=lambda x: durations.get(x.id, 0))\n"
+        "ordered = sorted(items, key=lambda x: durations.get(x.nodeid, 0))\n"
         "short = test_timings[item]\n"
         "print('sorted(items, key=lambda x: durations[x])')\n"
         "rows.append('|')\n"
     ) == [
         ("table-format", 1),
+        ("table-assembly", 3),
         ("table-row", 3),
         ("duration-lookup", 4),
         ("duration-order", 4),

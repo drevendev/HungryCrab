@@ -11,6 +11,16 @@ _JS = re.compile(
     r"^\s*(?:return\s+|(?:(?:const|let|var)\s+)?[\w$.]+\s*=\s*)"
     r"(?P<call>decodeURIComponent|new\s+URL|url\.parse)\s*\("
 )
+_SPLIT = re.compile(
+    r"^\s*const\s+(\w+)\s*=\s*(?:new\s+URL|url\.parse)\(\s*[\w.]+\s*\)(?:\s*;)?\s*$"
+)
+_DECODE = re.compile(
+    r"^\s*const\s+(\w+)\s*=\s*decodeURIComponent\(\s*(\w+)\.pathname\s*\)(?:\s*;)?\s*$"
+)
+_LOCAL = re.compile(
+    r"^\s*(?:return\s+|const\s+\w+\s*=\s*)?(?:await\s+)?"
+    r"fs\.(?:promises\.)?(?:readFile|stat|exists)(?:Sync)?\(\s*(\w+)(\.pathname)?\s*[,)]"
+)
 
 
 def operations(path: str, text: str) -> Iterator[tuple[str, int]]:
@@ -19,7 +29,10 @@ def operations(path: str, text: str) -> Iterator[tuple[str, int]]:
         return
     go = path.endswith(".go")
     quote = ""
+    # Accept only adjacent statements. A new block or reassignment breaks the chain.
+    parts = decoded = ""
     for line_no, line in enumerate(text.split("\n"), 1):
+        next_parts = next_decoded = ""
         if not quote and len(line) <= 2048:
             if go and _GO.match(line):
                 yield "cwd-field", line_no
@@ -28,6 +41,17 @@ def operations(path: str, text: str) -> Iterator[tuple[str, int]]:
                     "url-decode" if match["call"] == "decodeURIComponent" else "url-split",
                     line_no,
                 )
+                if parsed := _SPLIT.match(line):
+                    next_parts = parsed[1]
+                elif (value := _DECODE.match(line)) and value[2] == parts:
+                    next_decoded = value[1]
+            elif (
+                not go
+                and (lookup := _LOCAL.match(line))
+                and lookup[1] == (parts if lookup[2] else decoded)
+            ):
+                yield "url-local", line_no
+        parts, decoded = next_parts, next_decoded
         i = 0
         while i < len(line):
             ch = line[i]
