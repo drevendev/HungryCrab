@@ -12,6 +12,8 @@ import re
 import tokenize
 from collections.abc import Iterator
 
+from . import action_roles
+
 _TEST = re.compile(r"(?:^|/)(?:tests?/|test_[^/]+\.py$|[^/]+_test\.py$|conftest\.py$)")
 _CALLS = {
     "os.replace": "atomic-replace",
@@ -154,8 +156,12 @@ def _io_call(name: str, args: list[str], scope: dict[str, str]) -> str | None:
     params = _parameters(args)
     if not params:
         return None
-    if name in {"open", "builtins.open", "io.open", "#path.open"}:
-        position = "0" if name == "#path.open" else "1"
+    if name in {"open", "builtins.open", "io.open", "#destination.open"}:
+        position = "0" if name == "#destination.open" else "1"
+        if position == "1" and not action_roles.destination(
+            params.get("file", params.get("0", [])), scope
+        ):
+            return None
         mode = params.get("mode", params.get(position, []))
         if len(mode) == 1 and _literal(mode[0]) in ("w", "wb", "wt"):
             return "direct-write"
@@ -177,17 +183,43 @@ def _io_call(name: str, args: list[str], scope: dict[str, str]) -> str | None:
     return None
 
 
+def _separate_pipes(args: list[str], scope: dict[str, str]) -> bool:
+    params = _parameters(args)
+    if not params:
+        return False
+    for channel in ("stdout", "stderr"):
+        expr = params.get(channel, [])
+        if not expr or scope.get(expr[0], "") + "".join(expr[1:]) not in {
+            "subprocess.PIPE",
+            "asyncio.subprocess.PIPE",
+        }:
+            return False
+    return True
+
+
+def _path_kind(name: str, args: list[str], scope: dict[str, str]) -> str:
+    if name != "pathlib.Path":
+        return "#pure"
+    if action_roles.scratch(args, scope):
+        return "#scratch-path"
+    return "#destination" if action_roles.destination(args, scope) else "#path"
+
+
 def _operation(
     name: str, raw: str, args: list[str], scope: dict[str, str], pattern: bool
 ) -> str | None:
     if name in _CALLS:
         return _CALLS[name]
-    if name in {"open", "builtins.open", "io.open", "#path.open"}:
+    if action_roles.snippet(name, raw, args):
+        return "snippet-format"
+    if name in {"open", "builtins.open", "io.open", "#destination.open"}:
         return _io_call(name, args, scope)
+    if name in {"#destination.write_bytes", "#destination.write_text"} and args:
+        return "direct-write"
+    if name.startswith(("#destination.", "#url-file.", "#scratch-path.")):
+        name = "#path." + name.partition(".")[2]
     if name == "#path.replace":
         return "atomic-replace"
-    if name in {"#path.write_bytes", "#path.write_text"}:
-        return "direct-write"
     if name in {
         "#path.match",
         "#path.full_match",
@@ -209,8 +241,10 @@ def _operation(
         "align_column_decimal",
     }:
         return "table-format"
-    if (raw == "sorted" or raw.endswith(".sort")) and any(
-        word in _DURATIONS or word in {"duration", "test_duration"} for word in args
+    if (
+        (raw == "sorted" or raw.endswith(".sort"))
+        and action_roles.timing_context(args)
+        and any(word in _DURATIONS or word in {"duration", "test_duration"} for word in args)
     ):
         return "duration-order"
     return _locked(name, args, scope) or _git(raw if raw == "cmd.run" else name, args)
@@ -253,14 +287,31 @@ def _statement(
         j = words.index("for") + 1
         if j < len(words) and words[j] in scope:
             scope[words[j]] = ""
-    instance = ""
+    instance = action_roles.url_value(words[2:], scope) if assignment else ""
     for i, word in enumerate(words):
         prefix = _literal(word).strip()
-        if (
+        emitting = words[:1] == ["yield"] or words[max(0, i - 3) : i] == [".", "append", "("]
+        if emitting and (
             prefix in {"|{", "| {"}
             or (prefix == "|" and words[i + 1 : i + 4] == [".", "join", "("])
-        ) and ("append" in words[:i] or "yield" in words[:i]):
+        ):
             yield "table-row", lines[i]
+        if (
+            prefix == "|"
+            and words[i + 1 : i + 4] == [".", "join", "("]
+            and any(_literal(w).strip() in {"|{", "| {"} for w in words[:i])
+            and ("append" in words[:i] or "yield" in words[:i])
+        ):
+            yield "table-assembly", lines[i]
+        if (
+            word in {"_stringify_row", "_format_row", "_render_row"}
+            and words[i - 2 : i] == ["self", "."]
+            and words[i + 1 : i + 2] == ["("]
+            and any(
+                w in {"row", "cells", "fields", "formatted_row"} for w in _arguments(words, i + 1)
+            )
+        ):
+            yield "table-format", lines[i]
         if (
             i >= 3
             and words[i - 3 : i] == [".", "get", "("]
@@ -268,10 +319,16 @@ def _statement(
             and words[i + 1 : i + 2] in ([","], [")"])
         ):
             yield "cwd-lookup", lines[i]
-        if word in _DURATIONS and (
-            words[i + 1 : i + 2] == ["["] or words[i + 1 : i + 4] == [".", "get", "("]
-        ):
-            yield "duration-lookup", lines[i]
+        if word in _DURATIONS:
+            if words[i + 1 : i + 2] == ["["] and "]" in words[i + 2 : i + 16]:
+                key = words[i + 2 : words.index("]", i + 2)]
+            elif words[i + 1 : i + 4] == [".", "get", "("]:
+                key = _arguments(words, i + 3)
+                key = key[: key.index(",")] if "," in key else key
+            else:
+                key = []
+            if key and action_roles.timing_context([word, *key]):
+                yield "duration-lookup", lines[i]
         if (
             word in {"commit_type", "type", "change_type"}
             and words[i + 1 : i + 2] == ["=="]
@@ -291,11 +348,25 @@ def _statement(
         name = scope.get(root, "") + "".join(words[start + 1 : i])
         if root not in scope and raw in {"git", "_git", "run_git", "_run_git", "git.run", "open"}:
             name = raw
+        # A destination can be assembled by joining paths. A read of the previous
+        # version identifies a concrete path API without guessing the join's type.
+        if (
+            root not in scope
+            and name in {".read_text", ".read_bytes"}
+            and action_roles.destination([root], scope)
+        ):
+            scope[root] = "#destination"
         args = _arguments(words, i)
         tail = words[i + len(args) + 1 : i + len(args) + 5]
+        if action_roles.local_lookup(name, args, scope):
+            yield "url-local", lines[start]
         if name in _PATHS and tail[:2] == [")", "."] and tail[3:] == ["("]:
             method = i + len(args) + 4
-            kind = "#path" if name == "pathlib.Path" else "#pure"
+            kind = action_roles.url_value(words[start : method - 2], scope) or _path_kind(
+                name, args, scope
+            )
+            if action_roles.local_lookup(kind + "." + tail[2], [], scope):
+                yield "url-local", lines[method - 1]
             chained = _operation(kind + "." + tail[2], "", _arguments(words, method), scope, False)
             if chained:
                 yield chained, lines[method - 1]
@@ -304,8 +375,8 @@ def _statement(
         if assignment and start == 2 and tail == [")"]:
             if name in _LOCKS:
                 instance = "#lock"
-            elif name in _PATHS:
-                instance = "#path" if name == "pathlib.Path" else "#pure"
+            elif name in _PATHS and not instance:
+                instance = _path_kind(name, args, scope)
             elif name == "csv.Sniffer":
                 instance = "#sniffer"
         lead = _operation(name, raw, args, scope, "#pattern" in scope)
@@ -315,6 +386,15 @@ def _statement(
             process = _io_call(name, args, scope)
             if process:
                 yield process, lines[start]
+        if name in {
+            "subprocess.Popen",
+            "asyncio.create_subprocess_exec",
+            "asyncio.create_subprocess_shell",
+        } and _separate_pipes(args, scope):
+            yield "separate-pipes", lines[start]
+    action_roles.forget_rebound(words, scope)
+    if assignment and not instance and action_roles.scratch(words[2:], scope):
+        instance = "#scratch"
     if assignment and (instance or words[0] in scope or words[0] == "open"):
         scope[words[0]] = instance
 
@@ -351,9 +431,9 @@ def _tokens(text: str) -> Iterator[tokenize.TokenInfo]:
             yield t
 
 
-def operations(path: str, text: str) -> Iterator[tuple[str, int]]:
+def operations(path: str, text: str, *, strict: bool = False) -> Iterator[tuple[str, int]]:
     """Return bounded, line-ordered observations. Never emit input strings."""
-    if not path.endswith(".py") or _TEST.search(path) or len(text) > 256 << 10:
+    if not path.endswith(".py") or _TEST.search(path):
         return
     scopes: list[dict[str, str]] = [{}]
     pending: dict[str, str] | None = None
@@ -361,9 +441,11 @@ def operations(path: str, text: str) -> Iterator[tuple[str, int]]:
     lines: list[int] = []
     hits: set[tuple[str, int]] = set()
     try:
+        if len(text) > 256 << 10:
+            raise ValueError("file limit")
         for t in _tokens(text.removeprefix("\ufeff")):
             if len(scopes) > 80 or len(words) > 2048:
-                return
+                raise ValueError("statement or scope limit")
             if t.type == tokenize.INDENT:
                 scopes.append(pending if pending is not None else scopes[-1])
                 pending = None
@@ -376,6 +458,9 @@ def operations(path: str, text: str) -> Iterator[tuple[str, int]]:
                     if len(words) > 1 and (words[1] in scope or words[1] == "open"):
                         scope[words[1]] = ""
                     pending = scope.copy()
+                    for alias, role in scope.items():
+                        if role.startswith("#url-"):
+                            pending[alias] = ""
                     for j, w in enumerate(words):
                         if (
                             (w in scope or w == "open")
@@ -389,9 +474,8 @@ def operations(path: str, text: str) -> Iterator[tuple[str, int]]:
                             and scope.get(w) in _PATHS
                             and words[j + 1 : j + 2] in ([","], [")"], ["="])
                         ):
-                            pending[words[j - 2]] = (
-                                "#path" if scope[w] == "pathlib.Path" else "#pure"
-                            )
+                            var = words[j - 2]
+                            pending[var] = _path_kind(scope[w], [var], {})
                     if _PATTERNS.intersection(words):
                         pending["#pattern"] = "seen"
                 else:
@@ -403,5 +487,7 @@ def operations(path: str, text: str) -> Iterator[tuple[str, int]]:
                 words.append(t.string)
                 lines.append(t.start[0])
     except (SyntaxError, ValueError, tokenize.TokenError, RecursionError, MemoryError):
+        if strict:
+            raise ValueError("incomplete Python observations") from None
         return
     yield from sorted(hits, key=lambda hit: (hit[1], hit[0]))

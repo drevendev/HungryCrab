@@ -39,7 +39,7 @@ The prey is never executed. Not one line of its text reaches your issues unless 
 it may.
 
 **Status: [latest published release](https://github.com/drevendev/HungryCrab/releases/latest).
-Version 0.6.15 pairs code operations with receiving lines for
+Version 0.6.16 reports why operations matched or failed to match in
 [Action Crabbing](docs/action-crabbing.md).** The CLI is available on
 [PyPI](https://pypi.org/project/hungry-crab/).
 Update the CLI and plugins for bounded Windows/Linux acquisition, authenticated notices,

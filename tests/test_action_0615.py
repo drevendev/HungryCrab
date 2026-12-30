@@ -13,7 +13,7 @@ from test_action_review import _pair
 
 from hungry_crab.action_contract import PAIRED, expanded_cards, validate_projection
 from hungry_crab.action_index import PROBES, _matches
-from hungry_crab.action_operations import BY_ID
+from hungry_crab.action_operations import BY_ID, V4_BY_ID
 from hungry_crab.errors import CrabError
 
 
@@ -30,7 +30,7 @@ def test_operations_and_companion_lines(tmp_path: Path) -> None:
                 "parse.go": b'package app\nswitch k {\ncase "working-directory":\n}\n',
                 "link.js": b"// comment\nconst file = decodeURIComponent(uri);\n",
                 "commits.py": b"history = git(['log'])\n",
-                "duration.py": b"time = durations.get(node, average)\n",
+                "duration.py": b"time = test_durations.get(node, average)\n",
                 "io.py": b"import os\nos.replace(tmp, dest)\n",
                 "tool.py": b"import subprocess\nsubprocess.run(args,timeout=10)\n",
                 "writer.py": b"import csv\ncsv.Sniffer().sniff(sample)\n",
@@ -51,9 +51,11 @@ def test_operations_and_companion_lines(tmp_path: Path) -> None:
                     b"from urllib.parse import urlsplit,unquote\n"
                     b"parts = urlsplit(url)\n"
                     b"path=unquote(parts.path)\n"
+                    b"from pathlib import Path\n"
+                    b"Path(path).is_file()\n"
                 ),
                 "git.py": (
-                    b"commits = git(root, ['rev-list', rev])\n"
+                    b"commits = git(root, ['rev-list', head, '^' + base])\n"
                     b"files = git(root, ['diff', base, head])\n"
                 ),
                 "io.py": b"from pathlib import Path\nPath(dest).write_bytes(payload)\n",
@@ -79,7 +81,7 @@ def test_operations_and_companion_lines(tmp_path: Path) -> None:
     expected = {
         "path-boundary": ("selector.py", 2),
         "command-directory": ("pipeline.py", 2),
-        "url-components": ("link.py", 2),
+        "url-components": ("link.py", 5),
         "git-range": ("git.py", 2),
         "output-publication": ("io.py", 2),
         "process-timeout": ("tool.py", 2),
@@ -90,18 +92,18 @@ def test_operations_and_companion_lines(tmp_path: Path) -> None:
         "timing-history": (".github/workflows/ship.yml", 5),
     }
     assert len({p.key for p in PROBES}) == len(PROBES) == len(BY_ID) + 7
-    assert len(expected) == len(BY_ID)
+    assert len(expected) == len(V4_BY_ID)
     assert sum(result["probes"]["outcomes"].values()) == len(PROBES)
     assert result["probes"]["definitions"] == {"prey": "composite", "maw": "unseen"}
     names = {c["id"] for c in expanded_cards(result)}
-    assert not (set(BY_ID) - names)
+    assert not (set(V4_BY_ID) - names)
     for name, location in expected.items():
         card = _operation(result, name)
         anchor = card["receiving"][0]
         assert (anchor["path"], anchor["first"]) == location
         assert card["target_status"] == "mechanism" and card["transfer"] == "hold"
         assert card["sources"][0]["scope"] == "observation"
-    for name, line in (("url-components", 3), ("git-range", 1), ("lock-lifetime", 3)):
+    for name, line in (("git-range", 1), ("lock-lifetime", 3)):
         assert _operation(result, name)["receiving"][1]["first"] == line
     for role in ("definition", "companion"):
         changed = copy.deepcopy(result)
@@ -159,6 +161,7 @@ def test_descriptor_visible_even_without_a_pair_and_legacy_counts(tmp_path: Path
     assert not any(c["id"] in BY_ID for c in expanded_cards(doc))
     assert "unsupported / unseen" in doc["pages"]["menu"][0]
     doc["schema"] = PAIRED
+    del doc["probes"]["checks"]
     del doc["probes"]["definitions"]
     with pytest.raises(CrabError):
         validate_projection(_order(), doc)

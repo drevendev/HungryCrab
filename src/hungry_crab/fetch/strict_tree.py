@@ -9,13 +9,21 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 
-from ..errors import CrabError
+from ..errors import CrabError, SnapshotLimitError
 
 _OID = re.compile(rb"[0-9a-f]{40}")
 _COMPONENT = re.compile(r"[A-Za-z0-9._ -]{1,255}")
 _RESERVED = frozenset(
     {"CON", "PRN", "AUX", "NUL"} | {f"{prefix}{n}" for prefix in ("COM", "LPT") for n in range(10)}
 )
+
+
+class UnsupportedModeError(CrabError):
+    """The tree has an entry outside the strict regular-file profile."""
+
+
+class UnsupportedPathError(CrabError):
+    """A path cannot be admitted under the portable naming rules."""
 
 
 @dataclass(frozen=True)
@@ -31,11 +39,11 @@ def _portable_parts(raw: bytes) -> list[str]:
     try:
         path = raw.decode("ascii")
     except UnicodeDecodeError as exc:
-        raise CrabError("strict Git tree contains an unsupported path") from exc
+        raise UnsupportedPathError("strict Git tree contains an unsupported path") from exc
     # Bound prefix expansion as well as record count; the destination root
     # still requires its own platform-specific length check before writes.
     if len(path) > 240:
-        raise CrabError("strict Git tree path exceeds its length limit")
+        raise SnapshotLimitError("strict Git tree path exceeds its length limit")
     parts = path.split("/")
     for part in parts:
         if (
@@ -45,7 +53,7 @@ def _portable_parts(raw: bytes) -> list[str]:
             or part.lower() == ".git"
             or part.split(".", 1)[0].rstrip(" ").upper() in _RESERVED
         ):
-            raise CrabError("strict Git tree contains an unsupported path")
+            raise UnsupportedPathError("strict Git tree contains an unsupported path")
     return parts
 
 
@@ -58,7 +66,7 @@ def parse_strict_tree(raw: bytes, *, max_entries: int) -> tuple[StrictTreeEntry,
     if not raw.endswith(b"\0"):
         raise CrabError("strict Git tree has a truncated record")
     if raw.count(b"\0") > max_entries:
-        raise CrabError("strict Git tree exceeds its entry limit")
+        raise SnapshotLimitError("strict Git tree exceeds its entry limit")
 
     entries: list[StrictTreeEntry] = []
     # Record every path prefix, not merely leaves: a directory's spelling
@@ -119,14 +127,14 @@ def parse_raw_tree(raw: bytes, *, max_entries: int) -> tuple[RawTreeEntry, ...]:
     at = 0
     while at < len(raw):
         if len(entries) >= max_entries:
-            raise CrabError("strict Git tree exceeds its entry limit")
+            raise SnapshotLimitError("strict Git tree exceeds its entry limit")
         # A canonical mode contains at most six bytes; a name at most 240.
         space = raw.find(b" ", at, at + 7)
         if space == -1:
             raise CrabError("strict raw Git tree has a malformed mode")
         mode = raw[at:space]
         if mode not in (b"40000", b"100644", b"100755"):
-            raise CrabError("strict raw Git tree contains an unsupported mode")
+            raise UnsupportedModeError("strict raw Git tree contains an unsupported mode")
         end = raw.find(b"\0", space + 1, space + 242)
         if end == -1 or end + 21 > len(raw):
             raise CrabError("strict raw Git tree has a truncated entry")
