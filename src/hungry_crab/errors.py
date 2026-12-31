@@ -30,3 +30,7 @@ class ExternalCommandError(CrabError):
     """An external command (git, gh) failed."""
 
     exit_code = 4
+
+
+class SnapshotLimitError(CrabError):
+    """A fixed bound prevented admission of the complete snapshot."""

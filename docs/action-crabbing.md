@@ -1,4 +1,4 @@
-# Action Crabbing in 0.6.14
+# Action Crabbing in 0.6.16
 
 Use this route for a named public GitHub pair when you want Codex to review
 a menu without cloning the prey. Say, for example:
@@ -24,7 +24,7 @@ For the existing local CLI and reusable workflow see [Feeder](feeder.md).
   the result and run metadata may be visible to others. Keep the receiving goal
   in Codex. The order excludes unpublished changes. Check for local edits and
   review the selected maw commit before sending it.
-- Pin the tool to the reviewed release commit behind `v0.6.14`. Resolve the
+- Pin the tool to the reviewed release commit behind `v0.6.16`. Resolve the
   annotated tag to its commit, then check it against the release record. Never
   use an untrusted artifact's suggested revision. The pinned workflow checks
   its own revision again before acquisition.
@@ -76,19 +76,24 @@ Verify its relevance before recommending a change. Check actual receiving
 behavior, pending work and drift locally. No transfer, independent review,
 issue publication or PR authorization follows from a card.
 
-[Release scope](releases/0.6.14-scope.md) · [Pilot protocol](experiments/0.6.13-action-crabbing.md)
+For a failed order, inspect the producer log for a public stage, side and
+reason. For example, a snapshot refusal may report an unsupported file mode,
+nonportable path or capture limit. These are admission outcomes. Keep the
+order on hold and exclude it from the card denominator. Raw errors stay private.
+
+[Release scope](releases/0.6.16-scope.md) · [B20 baseline](experiments/0.6.15-b20.json)
 
 ## Reading the evidence
 
-Read all visible cards and run the [offline completeness check](../skills/eat/references/action-crabbing.md#full-review-for-result-version-3).
+Read all visible cards and run the [offline completeness check](../skills/eat/references/action-crabbing.md#full-review-for-result-version-5).
 Use a matched producer and plugin. Earlier receipts retain the earlier schema.
-Version 3 retains counts before filtering, redacted category and reason groups,
+Version 5 retains counts before filtering, redacted category and reason groups,
 the original rank, typed source and receiving observations, and a proposed
 check. An empty inventory may follow suppression, shared checks alone, or no
 candidates. Failed admission yields no completed inventory. Missing channels
 cannot support a claim of absence.
 
-The `probes` counters cover the seven possible paired checks before policy
+The `probes` counters cover the 22 possible paired checks before policy
 filtering. Check `withheld` separately. A skipped file leaves the corresponding
 side incomplete when a signal is missing. Build calls and wrappers, installer
 arguments and two or four observed distribution pairs are lexical clues.
@@ -100,6 +105,36 @@ steps, including conditional steps, when the workflow mapping is unambiguous.
 A supported literal include can yield OS/runtime pairs even when general
 matrix cardinality remains unknown.
 
+The first eleven operation pairs extend the original seven. They cover publication
+of files, subprocess deadlines, path patterns, process locks, command
+directories, distribution checks, test timing data, URL components, CSV
+dialects, tabular output and Git ranges. Only observed operations on both
+sides produce these cards. The first receiving observation identifies the
+primary operation. A release, member listing or history call in the same file may
+help interpret it. File proximity alone does not establish a data flow.
+The host checks role, signal, file and line bindings before review.
+
+Version 5 adds archive member rules, diff fragments and separate child pipes.
+The history and diff check now needs common range endpoints. A history with
+an explicit count cap has a separate overflow check. A local URL check
+needs a local consumer. An assembled table row can take priority over a plain
+row. None of these observations proves the proposed test is missing.
+
+Use the host reviewer's `--matrix` mode to distinguish unsupported families
+outside the current check inventory from incomplete or unmatched observations
+inside it. If even one operation was suppressed, only visible checks are named
+to prevent identification by subtraction. Counts still cover the whole inventory.
+Architecture cards report named, selected, resolved and usable hub counts.
+Here resolved means present in the admitted inventory and usable means a safe
+link reached the reviewer. A partial set remains on hold.
+
+The definitions field distinguishes an unseen root Action from an unresolved
+descriptor, ambiguous duplicates, an unsupported runtime or a composite
+definition. Only recognized literal commands yield distribution signals.
+A definition alone establishes neither execution nor coverage. Go and
+JavaScript checks cover narrow field and URL patterns only. The offline
+reviewer retains separate rules for versions 2, 3 and 4.
+
 The first card link in a role is written in full. An identical later link uses
 `s` (source) or `r` (receiver) followed by the SHA-256 of that canonical object.
 A reference cannot introduce a link. The host checks both bounds and the raw
@@ -108,7 +143,7 @@ the menu points back to its first URL. Each available source stays directly
 clickable. Keep every page together.
 
 Observations are bounded lexical matches. Each role inspects at most 1,536
-eligible Python, workflow and configuration files, 256 KiB each and 12 MiB
+eligible Python, Go, JavaScript, Action, workflow and config files, 256 KiB each and 12 MiB
 in total. The index reports skips, keeps up to three files per signal and
 does not return source text. Expressions, aliases, indirect calls, unsupported
 languages and unrecognized layouts can escape detection. Check line relevance

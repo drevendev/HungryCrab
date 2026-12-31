@@ -1,0 +1,907 @@
+{
+  "name": "B20",
+  "date_utc": "2026-12-30",
+  "producer": "drevendev/HungryCrab",
+  "release": "v0.6.15",
+  "revision": "bfdf31ac33f205c5708033a0513772cec75b360e",
+  "operation": "fixed-pair",
+  "protocol": "../releases/0.6.16-scope.md",
+  "host_file_sha256": {
+    "backlog/BeautifulRepo.json": "a4b5ec1842b6cc6c1113c942eb004141543be3a86ad9201f1638dc8c872c1fa8",
+    "backlog/Dayflare.json": "bd9660300e0d9acac14dc37beefab3fd3a61a8f20de7b25cb78599dae912d10b",
+    "backlog/Devostasis.json": "c1ad5ae7c880a74cb0e786410f7abca0b0384eb5add1e33a5eaea5ca412eff92",
+    "backlog/HungryCrab.json": "ebe4e991a1573a0a477ce1ca950dfe2750d1ff99f731cf1fa138d03118f44daf",
+    "backlog/PatchPitch.json": "24b6966cc9c7eeaa62c5095f8e7a3e32c81ffd8d5752edd1b3afcd72bf4700c7",
+    "backlog/Scriptorium.json": "1f22f69b127e1dea9841aeed3f3162c33e139ce031bad58bc9df71febae7eb0e",
+    "N10-issues.json": "dedabffffd871fc4c274e2274b46d01d024414563516acb47916b9b466cb01b2",
+    "plan.json": "e0b8f141a16c5f04e0937bca19018e89f77f0c242976a86acc35cd0d9c640304",
+    "reserve.json": "ca3a7e3e4ad4adf643cf00d06ef67fbfd0793431689effaffbab500e3e47276c",
+    "completed-plan.json": "db1fdc90ca8a5816b410ef05d0b0bcab8fb90f802a72e2adeca716f41f571886",
+    "results.json": "26dd282edc082cb7f57783fe87aeb890283b1123d8ec31a1b3c2ecadf188596d",
+    "cards.json": "2e7b1d16ddc1e1b6ada1ec027ea60ecee8b13ad4b6863551a4c9a151d47bdbd0",
+    "B20-issues.json": "4c75e5108ef9c03070c46395ff05db98146de24b5ebafb3ee74b779a50cdbfe9"
+  },
+  "backlog": {
+    "public_issue_titles": 969,
+    "additional_N10_issues": 11,
+    "public_pr_titles": 2383,
+    "total": 3363
+  },
+  "reliability": {
+    "initial": 20,
+    "verified_initial": 15,
+    "reserve": 6,
+    "verified_reserve": 5,
+    "failed_produce_s": 71
+  },
+  "matched_ids": [
+    "B01",
+    "B02",
+    "B04",
+    "B05",
+    "B06",
+    "B07",
+    "B08",
+    "B09",
+    "B10",
+    "B13",
+    "B14",
+    "B15",
+    "B16",
+    "B17",
+    "B18",
+    "B21",
+    "B22",
+    "B24",
+    "B25",
+    "B26"
+  ],
+  "failure_controls": [
+    "B03",
+    "B11",
+    "B12",
+    "B19",
+    "B20",
+    "B23"
+  ],
+  "matched_summary": {
+    "runs": 20,
+    "visible": 135,
+    "hidden": 28,
+    "before_filter": 163,
+    "keep": 6,
+    "duplicate": 13,
+    "hold": 67,
+    "reject": 49,
+    "elapsed_ms": 159519,
+    "git_download_bytes": 68737279,
+    "model_calls": 0,
+    "provider_attempts": 100,
+    "jobs_s": 426,
+    "queue_s": 197,
+    "workflow_s": 789,
+    "client_s": 1116.684,
+    "result_bytes": 589297,
+    "archive_bytes": 591937,
+    "host_s": 665.739,
+    "input_uncached": 51530,
+    "output": 14309,
+    "tokens": 65839,
+    "menu_pages": 22,
+    "gap_pages": 20,
+    "page_estimate": 40850,
+    "keep_exact": 3,
+    "keep_line_to_line": 3,
+    "keep_new": 6,
+    "keep_prior": 0,
+    "keep_unknown": 0,
+    "any_source": 125,
+    "any_target": 38,
+    "exact": 14,
+    "observation": 55,
+    "probe_withheld": 0,
+    "probe_paired": 11,
+    "probe_source-unobserved": 337,
+    "hidden_ledger": 28,
+    "source_complete": 109,
+    "source_unobserved": 9,
+    "source_partial": 16,
+    "productive_pairs": 6,
+    "probe_target-unobserved": 9,
+    "probe_already-observed": 2,
+    "source_unavailable": 1,
+    "probe_unresolved": 1,
+    "distinct_topics": 6,
+    "distinct_receiver_topics": 6,
+    "distinct_new_topics": 6,
+    "distinct_prior_topics": 0,
+    "distinct_unknown_topics": 0,
+    "client_union_s": 595.526,
+    "client_window_s": 626.184
+  },
+  "campaign": {
+    "seconds": 923.601,
+    "tokens": 85005,
+    "shared_tokens": 19166
+  },
+  "attempts": [
+    {
+      "id": "B01",
+      "cohort": "initial",
+      "prey": {
+        "repository": "tox-dev/filelock",
+        "commit_sha": "0abb92cf9e7529e9fce6d876fbe94ee08f680cac"
+      },
+      "maw": {
+        "repository": "drevendev/HungryCrab",
+        "commit_sha": "2a525e8c33c4a3c4bd035dae5c58cb3da414c4e5"
+      },
+      "order_sha256": "6f93ad8979a08ace2971c10c7be5093b417671656c084730a8e44eb6a7ef777a",
+      "run": "https://github.com/drevendev/HungryCrab/actions/runs/52818728955",
+      "outcome": "verified",
+      "result_sha256": "5d6949b0f0873b667eb5e30d66f19e61c042c2f0fab92ec38daeec877ee6e99b",
+      "visible": 4,
+      "hidden": 5,
+      "keep": 1,
+      "duplicate": 0,
+      "hold": 3,
+      "reject": 0,
+      "any_target": 3,
+      "exact": 2,
+      "keep_exact": 1,
+      "elapsed_ms": 9672,
+      "workflow_s": 40,
+      "client_s": 63.815,
+      "host_s": 84.713,
+      "input_uncached": 3457,
+      "output": 974,
+      "tokens": 4431,
+      "proposal": {
+        "id": "crab:code:code.lock-lifetime",
+        "topic": "cross-lock-owner",
+        "issue": "https://github.com/drevendev/HungryCrab/issues/848",
+        "location": "delivered"
+      }
+    },
+    {
+      "id": "B02",
+      "cohort": "initial",
+      "prey": {
+        "repository": "facelessuser/wcmatch",
+        "commit_sha": "c661e8688747a254a244508d17293754beefc197"
+      },
+      "maw": {
+        "repository": "drevendev/HungryCrab",
+        "commit_sha": "2a525e8c33c4a3c4bd035dae5c58cb3da414c4e5"
+      },
+      "order_sha256": "6f69cbf5a3ce8e169db303ae156a26fdaa4c3f7fbe0d613efacdeff9e22323fd",
+      "run": "https://github.com/drevendev/HungryCrab/actions/runs/52818742460",
+      "outcome": "verified",
+      "result_sha256": "b8abbe5561fe251ec50a152a03c9a407db275b6a551db591bbab7f7827fd271b",
+      "visible": 1,
+      "hidden": 2,
+      "keep": 0,
+      "duplicate": 0,
+      "hold": 1,
+      "reject": 0,
+      "any_target": 0,
+      "exact": 0,
+      "keep_exact": 0,
+      "elapsed_ms": 9239,
+      "workflow_s": 35,
+      "client_s": 48.158,
+      "host_s": 18.867,
+      "input_uncached": 1196,
+      "output": 409,
+      "tokens": 1605
+    },
+    {
+      "id": "B03",
+      "cohort": "initial",
+      "prey": {
+        "repository": "pycontribs/subprocess-tee",
+        "commit_sha": "1e0fe457120e66a1f2e8713453e24687586ce3c7"
+      },
+      "maw": {
+        "repository": "drevendev/HungryCrab",
+        "commit_sha": "2a525e8c33c4a3c4bd035dae5c58cb3da414c4e5"
+      },
+      "order_sha256": "b0d3276a467c06eb7eed33c14d094996705dcb7a22500b5853d79aff962a1da8",
+      "run": "https://github.com/drevendev/HungryCrab/actions/runs/52818747546",
+      "outcome": "failure",
+      "failed_step": "Compare committed snapshots",
+      "error_class": "CrabError"
+    },
+    {
+      "id": "B04",
+      "cohort": "initial",
+      "prey": {
+        "repository": "pytest-dev/pytest-xdist",
+        "commit_sha": "e9e1e421f50a1fddd9b64e231278ae62404df46f"
+      },
+      "maw": {
+        "repository": "drevendev/HungryCrab",
+        "commit_sha": "2a525e8c33c4a3c4bd035dae5c58cb3da414c4e5"
+      },
+      "order_sha256": "7a49bbebd3b19e8053b5a6d144cfd0c823f2861499e3fbd552f50edac7e04de6",
+      "run": "https://github.com/drevendev/HungryCrab/actions/runs/52818935558",
+      "outcome": "verified",
+      "result_sha256": "a6a5fc118267abeaed7aa530c63638ccf763fd2de679fc7b31ad9a8404be23ca",
+      "visible": 2,
+      "hidden": 2,
+      "keep": 1,
+      "duplicate": 0,
+      "hold": 1,
+      "reject": 0,
+      "any_target": 1,
+      "exact": 1,
+      "keep_exact": 1,
+      "elapsed_ms": 8056,
+      "workflow_s": 34,
+      "client_s": 48.054,
+      "host_s": 31.609,
+      "input_uncached": 2666,
+      "output": 714,
+      "tokens": 3380,
+      "proposal": {
+        "id": "crab:code:code.path-boundary",
+        "topic": "evidence-depth",
+        "issue": "https://github.com/drevendev/HungryCrab/issues/849",
+        "location": "delivered"
+      }
+    },
+    {
+      "id": "B05",
+      "cohort": "initial",
+      "prey": {
+        "repository": "jwodder/check-wheel-contents",
+        "commit_sha": "48327c4ae474adb1f219063d5a3b772124bcdb58"
+      },
+      "maw": {
+        "repository": "drevendev/HungryCrab",
+        "commit_sha": "2a525e8c33c4a3c4bd035dae5c58cb3da414c4e5"
+      },
+      "order_sha256": "ffe2db33ebe123dfba6e328bd24738be0e25977e44a14bcaf3700b7724f9a9e4",
+      "run": "https://github.com/drevendev/HungryCrab/actions/runs/52818904102",
+      "outcome": "verified",
+      "result_sha256": "ec4729f5653084843cc9737a86650f619b94d2f33e8f477158fe867071424b92",
+      "visible": 2,
+      "hidden": 2,
+      "keep": 0,
+      "duplicate": 0,
+      "hold": 2,
+      "reject": 0,
+      "any_target": 0,
+      "exact": 0,
+      "keep_exact": 0,
+      "elapsed_ms": 7937,
+      "workflow_s": 52,
+      "client_s": 69.655,
+      "host_s": 23.345,
+      "input_uncached": 1305,
+      "output": 446,
+      "tokens": 1751
+    },
+    {
+      "id": "B06",
+      "cohort": "initial",
+      "prey": {
+        "repository": "mgedmin/check-manifest",
+        "commit_sha": "be051fb2d161f8c5a17e271d1f80c009f94fa802"
+      },
+      "maw": {
+        "repository": "drevendev/HungryCrab",
+        "commit_sha": "2a525e8c33c4a3c4bd035dae5c58cb3da414c4e5"
+      },
+      "order_sha256": "a2bcb1d45d46b79ebd8486b4f24999f2ff598551f45445fec287bfa9be67957d",
+      "run": "https://github.com/drevendev/HungryCrab/actions/runs/52818978452",
+      "outcome": "verified",
+      "result_sha256": "91360e62790b961751b9d6a3b5919a1735b81d12f20cc611a637822536463c89",
+      "visible": 3,
+      "hidden": 2,
+      "keep": 1,
+      "duplicate": 0,
+      "hold": 2,
+      "reject": 0,
+      "any_target": 2,
+      "exact": 1,
+      "keep_exact": 0,
+      "elapsed_ms": 10163,
+      "workflow_s": 37,
+      "client_s": 48.229,
+      "host_s": 57.496,
+      "input_uncached": 3647,
+      "output": 1329,
+      "tokens": 4976,
+      "proposal": {
+        "id": "crab:code:code.path-boundary",
+        "topic": "sdist-tests-prefix",
+        "issue": "https://github.com/drevendev/HungryCrab/issues/850",
+        "location": "manual"
+      }
+    },
+    {
+      "id": "B07",
+      "cohort": "initial",
+      "prey": {
+        "repository": "drivendataorg/repro-zipfile",
+        "commit_sha": "b9345becaf8750216338bb793e1d13902c5834c6"
+      },
+      "maw": {
+        "repository": "drevendev/HungryCrab",
+        "commit_sha": "2a525e8c33c4a3c4bd035dae5c58cb3da414c4e5"
+      },
+      "order_sha256": "f83115493c1b14ad685ae6e58d7531251cc15eda3e82a22be3bc269824d2c544",
+      "run": "https://github.com/drevendev/HungryCrab/actions/runs/52819130217",
+      "outcome": "verified",
+      "result_sha256": "0d54c1325bace458408afde0bf451dfd0aeb832c39301c7fc5e09b5e5718f7fc",
+      "visible": 3,
+      "hidden": 4,
+      "keep": 0,
+      "duplicate": 0,
+      "hold": 2,
+      "reject": 1,
+      "any_target": 0,
+      "exact": 0,
+      "keep_exact": 0,
+      "elapsed_ms": 9101,
+      "workflow_s": 38,
+      "client_s": 48.294,
+      "host_s": 74.74,
+      "input_uncached": 3861,
+      "output": 1062,
+      "tokens": 4923
+    },
+    {
+      "id": "B08",
+      "cohort": "initial",
+      "prey": {
+        "repository": "pypa/pyproject-hooks",
+        "commit_sha": "184c9f56a87ede1276a5b33f5024204adb792cd2"
+      },
+      "maw": {
+        "repository": "drevendev/HungryCrab",
+        "commit_sha": "2a525e8c33c4a3c4bd035dae5c58cb3da414c4e5"
+      },
+      "order_sha256": "e756b0a563f56351334e1d8443c73c925d42e2121b7005bb389658fce2683a00",
+      "run": "https://github.com/drevendev/HungryCrab/actions/runs/52819236185",
+      "outcome": "verified",
+      "result_sha256": "b87f885a8342bb5fc5977ed1dfac2c048df93dd3104babc81f52057c3ea14ef0",
+      "visible": 1,
+      "hidden": 2,
+      "keep": 0,
+      "duplicate": 0,
+      "hold": 1,
+      "reject": 0,
+      "any_target": 0,
+      "exact": 0,
+      "keep_exact": 0,
+      "elapsed_ms": 7928,
+      "workflow_s": 37,
+      "client_s": 48.091,
+      "host_s": 10.962,
+      "input_uncached": 791,
+      "output": 172,
+      "tokens": 963
+    },
+    {
+      "id": "B09",
+      "cohort": "initial",
+      "prey": {
+        "repository": "python-hyper/hyperlink",
+        "commit_sha": "978f2e645578aad856fe5e03e2e2c017c8c0f7ca"
+      },
+      "maw": {
+        "repository": "drevendev/BeautifulRepo",
+        "commit_sha": "2ad6fbed92c1a1ecce07814a3c2f6061e7bae1e1"
+      },
+      "order_sha256": "c8de5f1655396afb836ac24d98863f1ed8739b856b21bc2216bf8e38889ffcba",
+      "run": "https://github.com/drevendev/HungryCrab/actions/runs/52819228350",
+      "outcome": "verified",
+      "result_sha256": "408e002d0f26741600c36ad197ed51085513305f373c004912a44f24ff229808",
+      "visible": 4,
+      "hidden": 0,
+      "keep": 0,
+      "duplicate": 0,
+      "hold": 2,
+      "reject": 2,
+      "any_target": 1,
+      "exact": 1,
+      "keep_exact": 0,
+      "elapsed_ms": 5585,
+      "workflow_s": 43,
+      "client_s": 63.794,
+      "host_s": 54.702,
+      "input_uncached": 3210,
+      "output": 977,
+      "tokens": 4187
+    },
+    {
+      "id": "B10",
+      "cohort": "initial",
+      "prey": {
+        "repository": "executablebooks/mdit-py-plugins",
+        "commit_sha": "9a9eb080c8c407d9dbd760258ab63afc8a56847d"
+      },
+      "maw": {
+        "repository": "drevendev/BeautifulRepo",
+        "commit_sha": "2ad6fbed92c1a1ecce07814a3c2f6061e7bae1e1"
+      },
+      "order_sha256": "e4c9176d4ddc79c21516cf4f832b80df82cab69759cf6ed00546bcca8760d5bb",
+      "run": "https://github.com/drevendev/HungryCrab/actions/runs/52819329648",
+      "outcome": "verified",
+      "result_sha256": "28e840c5fff989a6780c2659dd4b2ea915bbccdde5dae2d927545225721fc7d3",
+      "visible": 6,
+      "hidden": 0,
+      "keep": 0,
+      "duplicate": 0,
+      "hold": 3,
+      "reject": 3,
+      "any_target": 1,
+      "exact": 1,
+      "keep_exact": 0,
+      "elapsed_ms": 6834,
+      "workflow_s": 36,
+      "client_s": 48.389,
+      "host_s": 34.416,
+      "input_uncached": 2588,
+      "output": 829,
+      "tokens": 3417
+    },
+    {
+      "id": "B11",
+      "cohort": "initial",
+      "prey": {
+        "repository": "jaraco/zipp",
+        "commit_sha": "dc7de0b7207f8bd4321317c8900d22f36289f86b"
+      },
+      "maw": {
+        "repository": "drevendev/BeautifulRepo",
+        "commit_sha": "2ad6fbed92c1a1ecce07814a3c2f6061e7bae1e1"
+      },
+      "order_sha256": "900c2845513eb1df27cb9e67e5f754ce0245abcd663de2c7e5c64cab4e9c8710",
+      "run": "https://github.com/drevendev/HungryCrab/actions/runs/52819382804",
+      "outcome": "failure",
+      "failed_step": "Compare committed snapshots",
+      "error_class": "CrabError"
+    },
+    {
+      "id": "B12",
+      "cohort": "initial",
+      "prey": {
+        "repository": "wireservice/csvkit",
+        "commit_sha": "07ea46a091d5a3429a9772b8afe1725713032f7f"
+      },
+      "maw": {
+        "repository": "drevendev/Scriptorium",
+        "commit_sha": "d556896def913632de8da0d2f9951b8bd1166ebc"
+      },
+      "order_sha256": "f3a8b93db8c8451121824d43b9f31eea1432927c0f00a4cf0fa4060a65f6430a",
+      "run": "https://github.com/drevendev/HungryCrab/actions/runs/52819421697",
+      "outcome": "failure",
+      "failed_step": "Compare committed snapshots",
+      "error_class": "ExternalCommandError"
+    },
+    {
+      "id": "B13",
+      "cohort": "initial",
+      "prey": {
+        "repository": "simonw/csv-diff",
+        "commit_sha": "26903b74eefcd65be761810f51b0e55c033bde66"
+      },
+      "maw": {
+        "repository": "drevendev/Scriptorium",
+        "commit_sha": "d556896def913632de8da0d2f9951b8bd1166ebc"
+      },
+      "order_sha256": "06a8337ce7b094ceb97631ce78216ee58694c27deb38d8828a8c1a06099afa26",
+      "run": "https://github.com/drevendev/HungryCrab/actions/runs/52819488250",
+      "outcome": "verified",
+      "result_sha256": "e5b59e6e73baa2146a2e1b7fa9c9df8203567f585b1bbf1462f4054924fff0f9",
+      "visible": 9,
+      "hidden": 0,
+      "keep": 0,
+      "duplicate": 1,
+      "hold": 4,
+      "reject": 4,
+      "any_target": 3,
+      "exact": 2,
+      "keep_exact": 0,
+      "elapsed_ms": 15544,
+      "workflow_s": 44,
+      "client_s": 63.771,
+      "host_s": 26.596,
+      "input_uncached": 3559,
+      "output": 686,
+      "tokens": 4245
+    },
+    {
+      "id": "B14",
+      "cohort": "initial",
+      "prey": {
+        "repository": "petl-developers/petl",
+        "commit_sha": "e8eef2ac128e2220e9e2993fd10abcba9e8a393a"
+      },
+      "maw": {
+        "repository": "drevendev/Dayflare",
+        "commit_sha": "2e2cae2c68cd6539fedd5d12b6fb411656d5868e"
+      },
+      "order_sha256": "a4ad0ee8909459ae8a589ed0ee30c383523e9e4c7b85442cec715bade36f7317",
+      "run": "https://github.com/drevendev/HungryCrab/actions/runs/52819616869",
+      "outcome": "verified",
+      "result_sha256": "a3f04e17b7fc89c491efe8618b6da131b3e81e412c278e258cc19b101e5b3b71",
+      "visible": 25,
+      "hidden": 0,
+      "keep": 1,
+      "duplicate": 2,
+      "hold": 11,
+      "reject": 11,
+      "any_target": 7,
+      "exact": 3,
+      "keep_exact": 1,
+      "elapsed_ms": 7682,
+      "workflow_s": 35,
+      "client_s": 48.243,
+      "host_s": 61.416,
+      "input_uncached": 8959,
+      "output": 2042,
+      "tokens": 11001,
+      "proposal": {
+        "id": "crab:code:code.csv-output",
+        "topic": "joint-csv-records",
+        "issue": "https://github.com/drevendev/Dayflare/issues/584",
+        "location": "delivered"
+      }
+    },
+    {
+      "id": "B15",
+      "cohort": "initial",
+      "prey": {
+        "repository": "simonw/sqlite-diffable",
+        "commit_sha": "dfe290c982bfc5a94bb1df199badde5a931606a1"
+      },
+      "maw": {
+        "repository": "drevendev/Dayflare",
+        "commit_sha": "2e2cae2c68cd6539fedd5d12b6fb411656d5868e"
+      },
+      "order_sha256": "709efa57f4f528da5b414f68db56059a8c26a7b9ad023bdf678fedd3e4a64500",
+      "run": "https://github.com/drevendev/HungryCrab/actions/runs/52819630026",
+      "outcome": "verified",
+      "result_sha256": "7f4c2c998a10ba21bf2d012bb8b5c36859ae67cba470147e18a90430ca8cc2c8",
+      "visible": 8,
+      "hidden": 0,
+      "keep": 0,
+      "duplicate": 0,
+      "hold": 4,
+      "reject": 4,
+      "any_target": 1,
+      "exact": 0,
+      "keep_exact": 0,
+      "elapsed_ms": 6195,
+      "workflow_s": 46,
+      "client_s": 63.613,
+      "host_s": 17.647,
+      "input_uncached": 1817,
+      "output": 382,
+      "tokens": 2199
+    },
+    {
+      "id": "B16",
+      "cohort": "initial",
+      "prey": {
+        "repository": "prettytable/prettytable",
+        "commit_sha": "8670df16bc21769c6ddbb4e9a5e7fc4c0c9e2634"
+      },
+      "maw": {
+        "repository": "drevendev/Devostasis",
+        "commit_sha": "3bd60db707c5022f5df6034458cb23b949911dad"
+      },
+      "order_sha256": "fcf3305f773bd6e432ed50f00ef90bd37ce4ee55d5e8ffcddbc8c14eb11b1c7b",
+      "run": "https://github.com/drevendev/HungryCrab/actions/runs/52819690649",
+      "outcome": "verified",
+      "result_sha256": "2aa9b267946bba4dd3acfdef41f0065e23958d23f7059f5e8e001146d6db2da6",
+      "visible": 17,
+      "hidden": 0,
+      "keep": 0,
+      "duplicate": 3,
+      "hold": 6,
+      "reject": 8,
+      "any_target": 4,
+      "exact": 1,
+      "keep_exact": 0,
+      "elapsed_ms": 3537,
+      "workflow_s": 31,
+      "client_s": 48.787,
+      "host_s": 29.585,
+      "input_uncached": 2413,
+      "output": 793,
+      "tokens": 3206
+    },
+    {
+      "id": "B17",
+      "cohort": "initial",
+      "prey": {
+        "repository": "python-humanize/humanize",
+        "commit_sha": "5455ef847853c62582bcb03092e85b042ab45ad8"
+      },
+      "maw": {
+        "repository": "drevendev/Devostasis",
+        "commit_sha": "3bd60db707c5022f5df6034458cb23b949911dad"
+      },
+      "order_sha256": "03527c61622f020ad79f2731562c3b785f6271d11c497a3539d94bff7c98412b",
+      "run": "https://github.com/drevendev/HungryCrab/actions/runs/52819767951",
+      "outcome": "verified",
+      "result_sha256": "094963f775a1259368afce5f41921862fce46a8d10eb847623844ba555b54e3e",
+      "visible": 18,
+      "hidden": 0,
+      "keep": 1,
+      "duplicate": 2,
+      "hold": 8,
+      "reject": 7,
+      "any_target": 4,
+      "exact": 1,
+      "keep_exact": 0,
+      "elapsed_ms": 3367,
+      "workflow_s": 47,
+      "client_s": 63.73,
+      "host_s": 40,
+      "input_uncached": 4133,
+      "output": 1123,
+      "tokens": 5256,
+      "proposal": {
+        "id": "crab:tests:tests.bench",
+        "topic": "indexless-history-cost",
+        "issue": "https://github.com/drevendev/Devostasis/issues/175",
+        "location": "manual"
+      }
+    },
+    {
+      "id": "B18",
+      "cohort": "initial",
+      "prey": {
+        "repository": "matiasb/python-unidiff",
+        "commit_sha": "926d4ce81da020b19e985796fce389cb278f16a1"
+      },
+      "maw": {
+        "repository": "drevendev/PatchPitch",
+        "commit_sha": "85b3664ba1d675c497769ab4054d16294ec64d6a"
+      },
+      "order_sha256": "4dc0d74a31769cdaae80f83c56a24355b3e26154a50e59554eb9104e80df2f66",
+      "run": "https://github.com/drevendev/HungryCrab/actions/runs/52819825201",
+      "outcome": "verified",
+      "result_sha256": "151e7146f45a28966b4cbc52d06e0d64fca98fd8c05a7e4208e22a26b50f8ed1",
+      "visible": 4,
+      "hidden": 0,
+      "keep": 0,
+      "duplicate": 1,
+      "hold": 2,
+      "reject": 1,
+      "any_target": 2,
+      "exact": 0,
+      "keep_exact": 0,
+      "elapsed_ms": 3857,
+      "workflow_s": 31,
+      "client_s": 48.018,
+      "host_s": 9.124,
+      "input_uncached": 792,
+      "output": 94,
+      "tokens": 886
+    },
+    {
+      "id": "B19",
+      "cohort": "initial",
+      "prey": {
+        "repository": "pawamoy/git-changelog",
+        "commit_sha": "e1780e8f3d7f8e5347833552597e35761eca35cf"
+      },
+      "maw": {
+        "repository": "drevendev/PatchPitch",
+        "commit_sha": "85b3664ba1d675c497769ab4054d16294ec64d6a"
+      },
+      "order_sha256": "c6ad11fb0fae323929f82017d6d2f72e57fe6ccdc8d44d9d0a629dc6e44ea82a",
+      "run": "https://github.com/drevendev/HungryCrab/actions/runs/52819837557",
+      "outcome": "failure",
+      "failed_step": "Compare committed snapshots",
+      "error_class": "CrabError"
+    },
+    {
+      "id": "B20",
+      "cohort": "initial",
+      "prey": {
+        "repository": "jquast/wcwidth",
+        "commit_sha": "521653253b1fa5995b6532c0242e0a4aae74834e"
+      },
+      "maw": {
+        "repository": "drevendev/PatchPitch",
+        "commit_sha": "85b3664ba1d675c497769ab4054d16294ec64d6a"
+      },
+      "order_sha256": "bd33b02f8584cce4798929d4898419624412bdd80088fb4dacda288f8218ad8c",
+      "run": "https://github.com/drevendev/HungryCrab/actions/runs/52819963821",
+      "outcome": "failure",
+      "failed_step": "Compare committed snapshots",
+      "error_class": "CrabError"
+    },
+    {
+      "id": "B21",
+      "cohort": "reserve",
+      "prey": {
+        "repository": "pexpect/pexpect",
+        "commit_sha": "fc8f062518b40bd0862aae870cdedf5d9c0c7fc3"
+      },
+      "maw": {
+        "repository": "drevendev/HungryCrab",
+        "commit_sha": "2a525e8c33c4a3c4bd035dae5c58cb3da414c4e5"
+      },
+      "order_sha256": "83511c3cabc6b3e97d2ef099e3d0638f18da4a29fdbc989ed832f4f34c68fa74",
+      "run": "https://github.com/drevendev/HungryCrab/actions/runs/52819982933",
+      "outcome": "verified",
+      "result_sha256": "cc77ef55c607fc846a3074a3d95fede5524ff269d7c152a94e0a6195e4ee4f4f",
+      "visible": 1,
+      "hidden": 2,
+      "keep": 0,
+      "duplicate": 0,
+      "hold": 1,
+      "reject": 0,
+      "any_target": 0,
+      "exact": 0,
+      "keep_exact": 0,
+      "elapsed_ms": 8365,
+      "workflow_s": 53,
+      "client_s": 69.63,
+      "host_s": 13.294,
+      "input_uncached": 1187,
+      "output": 209,
+      "tokens": 1396
+    },
+    {
+      "id": "B22",
+      "cohort": "reserve",
+      "prey": {
+        "repository": "pytest-dev/pytest-timeout",
+        "commit_sha": "4babcace951cb17d1be2909504fb9570d09fe007"
+      },
+      "maw": {
+        "repository": "drevendev/HungryCrab",
+        "commit_sha": "2a525e8c33c4a3c4bd035dae5c58cb3da414c4e5"
+      },
+      "order_sha256": "650031ad9d789587a1c265bfb2b8e0383d2065d9d2441211aef2675a2cc2994a",
+      "run": "https://github.com/drevendev/HungryCrab/actions/runs/52820054560",
+      "outcome": "verified",
+      "result_sha256": "13d2f6b8c5131b8371b533a988d7886af94964beb15703d4dce1073e07355a3f",
+      "visible": 1,
+      "hidden": 1,
+      "keep": 0,
+      "duplicate": 0,
+      "hold": 1,
+      "reject": 0,
+      "any_target": 0,
+      "exact": 0,
+      "keep_exact": 0,
+      "elapsed_ms": 8598,
+      "workflow_s": 37,
+      "client_s": 48.199,
+      "host_s": 4.833,
+      "input_uncached": 321,
+      "output": 64,
+      "tokens": 385
+    },
+    {
+      "id": "B23",
+      "cohort": "reserve",
+      "prey": {
+        "repository": "harlowja/fasteners",
+        "commit_sha": "2aa4f608f285379d4acc9f3a4dbf63c1c05c41f0"
+      },
+      "maw": {
+        "repository": "drevendev/HungryCrab",
+        "commit_sha": "2a525e8c33c4a3c4bd035dae5c58cb3da414c4e5"
+      },
+      "order_sha256": "564a06837f6d539c82081a7808c662996465b3d4ed9577e7e5079f1fbb9e6cbc",
+      "run": "https://github.com/drevendev/HungryCrab/actions/runs/52820192147",
+      "outcome": "failure",
+      "failed_step": "Compare committed snapshots",
+      "error_class": "CrabError"
+    },
+    {
+      "id": "B24",
+      "cohort": "reserve",
+      "prey": {
+        "repository": "pytest-dev/pytest-rerunfailures",
+        "commit_sha": "d2a8f4c21bc546698f4a23b8b1e90a61d39b996e"
+      },
+      "maw": {
+        "repository": "drevendev/HungryCrab",
+        "commit_sha": "2a525e8c33c4a3c4bd035dae5c58cb3da414c4e5"
+      },
+      "order_sha256": "fece36af4df119aec58d3c2844179f76415cb938533dae1e70fc1ba8489b78e8",
+      "run": "https://github.com/drevendev/HungryCrab/actions/runs/52820036672",
+      "outcome": "verified",
+      "result_sha256": "271a357f4fdd33080b5f4862fd148e47c718d00e97bd7826e578adf0dbe43a3c",
+      "visible": 1,
+      "hidden": 3,
+      "keep": 0,
+      "duplicate": 0,
+      "hold": 1,
+      "reject": 0,
+      "any_target": 0,
+      "exact": 0,
+      "keep_exact": 0,
+      "elapsed_ms": 9242,
+      "workflow_s": 35,
+      "client_s": 48.179,
+      "host_s": 8.487,
+      "input_uncached": 405,
+      "output": 109,
+      "tokens": 514
+    },
+    {
+      "id": "B25",
+      "cohort": "reserve",
+      "prey": {
+        "repository": "ionelmc/pytest-benchmark",
+        "commit_sha": "97c52d8e0de0ac4f307e35716f723bf0376d63d2"
+      },
+      "maw": {
+        "repository": "drevendev/HungryCrab",
+        "commit_sha": "2a525e8c33c4a3c4bd035dae5c58cb3da414c4e5"
+      },
+      "order_sha256": "6668e9a9a10acdce30bec2f6d5df7f17179eedd4249302ad6580b6ac949d26c1",
+      "run": "https://github.com/drevendev/HungryCrab/actions/runs/52820240759",
+      "outcome": "verified",
+      "result_sha256": "4b952db6864dc25c2165cd3ce429a8d7c5964e8259b94f816bb121f11a1be96c",
+      "visible": 2,
+      "hidden": 3,
+      "keep": 0,
+      "duplicate": 0,
+      "hold": 1,
+      "reject": 1,
+      "any_target": 1,
+      "exact": 0,
+      "keep_exact": 0,
+      "elapsed_ms": 10969,
+      "workflow_s": 39,
+      "client_s": 64.092,
+      "host_s": 14.274,
+      "input_uncached": 889,
+      "output": 240,
+      "tokens": 1129
+    },
+    {
+      "id": "B26",
+      "cohort": "reserve",
+      "prey": {
+        "repository": "python-semantic-release/python-semantic-release",
+        "commit_sha": "60de8fcacea7fd5177f34368490677be5f098995"
+      },
+      "maw": {
+        "repository": "drevendev/PatchPitch",
+        "commit_sha": "85b3664ba1d675c497769ab4054d16294ec64d6a"
+      },
+      "order_sha256": "0894099e0535a0cd8e666c5980463eff142de819bc38e109b33b52da0799247e",
+      "run": "https://github.com/drevendev/HungryCrab/actions/runs/52820379485",
+      "outcome": "verified",
+      "result_sha256": "bd0520b62b2c1ab2d804fa3412a0fc8eae23986a90ad5766845f3be4db970945",
+      "visible": 23,
+      "hidden": 0,
+      "keep": 1,
+      "duplicate": 4,
+      "hold": 11,
+      "reject": 7,
+      "any_target": 8,
+      "exact": 1,
+      "keep_exact": 0,
+      "elapsed_ms": 7648,
+      "workflow_s": 39,
+      "client_s": 63.943,
+      "host_s": 49.633,
+      "input_uncached": 4334,
+      "output": 1655,
+      "tokens": 5989,
+      "proposal": {
+        "id": "crab:tooling:tooling.gitattributes",
+        "topic": "git-preview-eol",
+        "issue": "https://github.com/drevendev/PatchPitch/issues/98",
+        "location": "manual"
+      }
+    }
+  ]
+}

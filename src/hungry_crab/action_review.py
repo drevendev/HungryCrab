@@ -8,7 +8,8 @@ from collections import Counter
 from pathlib import Path
 from typing import Any
 
-from .action_contract import LEGACY, SCHEMA, expanded_cards, require, validate_projection
+from .action_contract import READABLE, SCHEMA, expanded_cards, require, validate_projection
+from .action_operations import BY_KEY
 from .action_order import LIMITS, digest, encode, parse_order
 from .errors import CrabError
 
@@ -18,7 +19,7 @@ def verified_cards(review: dict[str, Any], fingerprint: str, sha256: str) -> lis
     order = parse_order(encode(result["order"]))
     receipt = review["receipt"]
     require(
-        result["schema"] in (LEGACY, SCHEMA)
+        result["schema"] in READABLE
         and result["status"] == "complete"
         and result["attempt"] == 1
         and result["rights"]["transfer"] == "hold"
@@ -55,6 +56,12 @@ def reconcile(
         if choice == "keep":
             require(card["source_status"] == "linked", "unsubstantiated keep")
             require(row.get("kind", "unknown") in ("prior", "new", "unknown"), "novelty")
+            if result["schema"] == SCHEMA:
+                require(row.get("relevance") in ("direct", "adjacent", "structural"), "relevance")
+                require(
+                    row.get("location") == ("delivered" if row.get("exact_target") else "manual"),
+                    "location origin",
+                )
             fields.extend(("target", "check"))
         for key in fields:
             require(isinstance(row.get(key), str) and row[key].strip(), f"missing {key}")
@@ -94,6 +101,8 @@ def series(entries: list[tuple[dict[str, Any], dict[str, Any], str, str]]) -> di
                     "decision": row["decision"],
                     "kind": row.get("kind") if row["decision"] == "keep" else None,
                     "exact_target": row.get("exact_target"),
+                    "relevance": row.get("relevance"),
+                    "location": row.get("location"),
                 }
             )
     return {
@@ -101,6 +110,26 @@ def series(entries: list[tuple[dict[str, Any], dict[str, Any], str, str]]) -> di
         "groups": [
             {"maw": repo, "id": key, "votes": votes} for (repo, key), votes in groups.items()
         ],
+    }
+
+
+def operation_matrix(result: dict[str, Any]) -> dict[str, Any]:
+    """Render a verified review without inferring which keys policy suppressed."""
+    probes = result.get("probes", {})
+    checks = probes.get("checks", {})
+    return {
+        "schema": result["schema"],
+        "coverage": "aggregate-only"
+        if "checks" not in probes
+        else "visible-only"
+        if probes["withheld"]
+        else "all",
+        "outcomes": probes.get("outcomes", {}),
+        "withheld": probes.get("withheld"),
+        "checks": {
+            key: {**row, "check": BY_KEY[key].check if key in BY_KEY else None}
+            for key, row in checks.items()
+        },
     }
 
 
@@ -127,6 +156,7 @@ def main() -> None:
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--decisions", type=Path)
     mode.add_argument("--view", action="store_true", help="expand verified links without voting")
+    mode.add_argument("--matrix", action="store_true", help="show verified operation outcomes")
     parser.add_argument(
         "--also", nargs=4, action="append", metavar=("REVIEW", "DECISIONS", "HASH", "SHA256")
     )
@@ -135,9 +165,12 @@ def main() -> None:
     args = parser.parse_args()
     try:
         review = _read(args.review)
-        if args.view:
+        if args.view or args.matrix:
             require(not args.also, "view one review at a time")
-            print(encode(verified_cards(review, args.fingerprint, args.sha256)).decode("ascii"))
+            cards = verified_cards(review, args.fingerprint, args.sha256)
+            print(
+                encode(operation_matrix(review["result"]) if args.matrix else cards).decode("ascii")
+            )
             return
         entry = review, _read(args.decisions), args.fingerprint, args.sha256
         if args.also:

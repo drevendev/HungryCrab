@@ -13,7 +13,7 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass
 
-from ..errors import CrabError
+from ..errors import CrabError, SnapshotLimitError
 from .strict_object import verify_object_identity
 from .strict_tree import StrictTreeEntry, parse_raw_tree
 
@@ -87,7 +87,7 @@ def expand_tree(
     def remaining_time() -> float:
         remaining = deadline - time.monotonic()
         if remaining <= 0:
-            raise CrabError("strict traversal exceeds its deadline")
+            raise SnapshotLimitError("strict traversal exceeds its deadline")
         return remaining
 
     files: list[StrictTreeEntry] = []
@@ -100,13 +100,13 @@ def expand_tree(
     while pending:
         prefix, oid, depth = pending.pop()
         if reads >= max_tree_reads:
-            raise CrabError("strict traversal exceeds its tree read limit")
+            raise SnapshotLimitError("strict traversal exceeds its tree read limit")
         remaining_bytes = max_tree_bytes - consumed_bytes
         # The reader requires positive capture even for a zero-byte tree.
         actual_kind, payload = read_tree(oid, max(1, remaining_bytes), remaining_time())
         reads += 1
         if len(payload) > remaining_bytes:
-            raise CrabError("strict traversal exceeds its tree byte limit")
+            raise SnapshotLimitError("strict traversal exceeds its tree byte limit")
         consumed_bytes += len(payload)
         remaining_time()
         verify_object_identity(
@@ -114,7 +114,7 @@ def expand_tree(
         )
         remaining_entries = max_entries - expanded
         if not remaining_entries and payload:
-            raise CrabError("strict traversal exceeds its entry limit")
+            raise SnapshotLimitError("strict traversal exceeds its entry limit")
         entries = parse_raw_tree(payload, max_entries=max(1, remaining_entries))
         expanded += len(entries)
         children: list[tuple[str, str, int]] = []
@@ -122,7 +122,7 @@ def expand_tree(
             remaining_time()
             path = f"{prefix}/{entry.name}" if prefix else entry.name
             if len(path) > 240 or depth + 1 > max_depth:
-                raise CrabError("strict traversal exceeds its path or depth limit")
+                raise SnapshotLimitError("strict traversal exceeds its path or depth limit")
             if entry.kind == "tree":
                 directories.append(path)
                 children.append((path, entry.oid, depth + 1))
