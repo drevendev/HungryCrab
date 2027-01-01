@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import configparser
 import re
 import tomllib
 from typing import Any
@@ -10,6 +11,7 @@ from ..mdutil import MdDoc
 from ..safety import safe_name
 from ..typeutil import as_dict
 from .base import FileInfo, MineContext, MinerResult
+from .ci import workflow_run_observations
 
 TEST_DIR_NAMES = frozenset(
     {"test", "tests", "__tests__", "spec", "specs", "e2e", "integration", "unit", "testing"}
@@ -213,6 +215,65 @@ _BENCH_DIRS = {"bench", "benchmarks", "benchmark"}
 _ADR_LIKE_TEST_DIRS = {"e2e", "integration"}
 
 
+def _minimum_signal(rel: str, text: str, number: int, value: int) -> str | None:
+    """Qualify one literal setting or command. Neither proves CI enforcement."""
+    line = text.split("\n")[number - 1].strip()
+    if rel.startswith(".github/workflows/") and rel.endswith((".yml", ".yaml")):
+        command = dict(workflow_run_observations(text)).get(number, "")
+        if (
+            re.fullmatch(
+                r"(?:(?:uv run|poetry run|python3? -m) )?pytest(?:[ \t]+[\w./=:-]+)*",
+                command,
+            )
+            and re.search(rf"[ \t]--cov-fail-under[= ]{value}(?:[ \t]|$)", command)
+            and "--cov-fail-under" in line
+            and not {
+                "--",
+                "--help",
+                "-h",
+                "--version",
+                "-V",
+                "--collect-only",
+                "--co",
+            }.intersection(command.split())
+        ):
+            return "coverage-minimum-command"
+        return None
+    try:
+        if rel == "pyproject.toml":
+            tool = as_dict(tomllib.loads(text).get("tool"))
+            report = as_dict(as_dict(tool.get("coverage")).get("report"))
+            options = as_dict(as_dict(tool.get("pytest")).get("ini_options"))
+        elif rel in {".coveragerc", "setup.cfg", "tox.ini", "pytest.ini"}:
+            ini = configparser.ConfigParser(interpolation=None)
+            ini.read_string(text)
+            if ini.defaults():
+                return None
+            section = "report" if rel == ".coveragerc" else "coverage:report"
+            report = dict(ini[section]) if section in ini and rel != "pytest.ini" else {}
+            section = "tool:pytest" if rel == "setup.cfg" else "pytest"
+            options = dict(ini[section]) if section in ini and rel != ".coveragerc" else {}
+        else:
+            return None
+    except (ValueError, configparser.Error, RecursionError, MemoryError):
+        return None
+    if str(report.get("fail_under")) == str(value) and re.fullmatch(
+        rf"fail_under\s*=\s*{value}\s*(?:#.*)?", line
+    ):
+        return "coverage-minimum-setting"
+    args = options.get("addopts")
+    if (
+        isinstance(args, str)
+        and re.fullmatch(r"[\w./=:\- \t]+", args)
+        and re.search(rf"(?:^|[ \t])--cov-fail-under[= ]{value}(?:[ \t]|$)", args)
+        and re.match(r"addopts\s*=", line)
+        and "--cov-fail-under" in line
+        and "--" not in args.split()
+    ):
+        return "coverage-minimum-setting"
+    return None
+
+
 def is_test_file(info: FileInfo) -> bool:
     parts = info.path.split("/")
     dirs = parts[:-1]
@@ -348,7 +409,7 @@ class TestingMiner:
             elif tool in _E2E_CONFIG_TOOLS:
                 frameworks.setdefault(_E2E_CONFIG_TOOLS[tool], "e2e")
 
-        threshold, threshold_source = self._coverage_threshold(ctx, configs)
+        threshold, threshold_source, witness = self._coverage_threshold(ctx, configs)
         ci_coverage = self._ci_coverage(ctx)
         coverage_configured = (
             threshold is not None
@@ -403,6 +464,7 @@ class TestingMiner:
                 "configured": coverage_configured,
                 "threshold": threshold,
                 "threshold_source": threshold_source,
+                **({"minimum_observation": witness} if witness else {}),
                 "service": coverage_service,
                 "in_ci": ci_coverage,
             },
@@ -480,22 +542,37 @@ class TestingMiner:
 
     def _coverage_threshold(
         self, ctx: MineContext, configs: list[dict[str, str]]
-    ) -> tuple[int | None, str | None]:
+    ) -> tuple[int | None, str | None, dict[str, Any] | None]:
         candidates = list(_THRESHOLD_CANDIDATES)
         candidates += [c["path"] for c in configs]
         candidates += [f.path for f in ctx.find("*.csproj") if "Test" in f.path][:10]
         candidates += [f.path for f in ctx.files() if f.path.startswith(".github/workflows/")][:10]
-        for rel in candidates:
+        lead: tuple[int, str] | None = None
+        witness = None
+        location: tuple[str, int] | None = None
+        for rel in dict.fromkeys(candidates):
             if not ctx.exists(rel):
                 continue
             text = ctx.read(rel, limit=200_000)
             for label, pattern in _THRESHOLD_RES:
-                match = pattern.search(text)
-                if match:
+                for match in pattern.finditer(text):
+                    # Several historical patterns also match the same command flag.
+                    if location == (rel, match.start(1)) or len(match.group(1)) > 3:
+                        continue
                     value = int(match.group(1))
                     if 0 < value <= 100:
-                        return value, f"{rel} ({label})"
-        return None, None
+                        if lead is not None:
+                            # Keep the existing lead, but never select among competing scopes.
+                            return *lead, None
+                        lead = value, f"{rel} ({label})"
+                        location = rel, match.start(1)
+                        line = text.count("\n", 0, match.start(1)) + 1
+                        signal = _minimum_signal(rel, text, line, value)
+                        # The reader strips an optional three-byte UTF-8 BOM.
+                        if not signal or len(text.encode("utf-8")) >= 200_000 - 3:
+                            return *lead, None
+                        witness = {"path": rel, "line": line, "signal": signal}
+        return (*lead, witness) if lead else (None, None, None)
 
     def _doc(self, ctx: MineContext, data: dict[str, Any]) -> MdDoc:
         doc = MdDoc(f"Tests: {ctx.display_label}", source=ctx.source_line())

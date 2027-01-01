@@ -9,6 +9,8 @@ from collections.abc import Iterator
 from dataclasses import dataclass, field
 from typing import Any
 
+from . import action_foreign, action_mechanisms, action_python, action_steps
+from .action_operations import BY_KEY, OPERATIONS
 from .action_order import digest
 from .compare.candidates import Side
 from .errors import CrabError
@@ -31,7 +33,6 @@ _PY = {
     ),
     "cell-width": r"\b(?:cell_len|wcwidth|wcswidth|get_character_cell_size|east_asian_width)\s*\(",
     "text-renderer": r"\bdef\s+\w*(?:render_text|format_report|print_report|render_table)\s*\(",
-    "snippet-format": r"\b(?:format_str|format_file_contents|format_code|format_python_code)\s*\(",
     "markdown-block": r"\bdef\s+\w*(?:fence|fenced)\w*\s*\(",
     "inline-span": r"\bdef\s+\w*(?:code_span|inline_code)\w*\s*\(",
     "build-wrapper": (
@@ -150,8 +151,14 @@ def _python(text: str) -> Iterator[tuple[int, str]]:
 
 
 def _matches(path: str, text: str) -> Iterator[tuple[str, int]]:
+    if path.endswith((".go", ".js", ".cjs", ".mjs")):
+        yield from action_foreign.operations(path, text)
+        return
     if path.endswith(".py"):
+        yield from action_python.operations(path, text, strict=True)
         tests = bool(_TEST.search(path))
+        if not tests:
+            yield from action_mechanisms.operations(path, text, strict=True)
         variants: set[tuple[str, str]] = set()
         for number, line in _python(text):
             if len(line) > 2048:
@@ -178,6 +185,9 @@ def _matches(path: str, text: str) -> Iterator[tuple[str, int]]:
                     if re.search(pattern, line):
                         yield signal, number
         return
+    yield from action_steps.operations(path, text)
+    if path in ("action.yml", "action.yaml"):
+        return
     workflow = path.startswith(".github/workflows/")
     patterns = {**_WORKFLOW, **_CONFIG} if workflow else _CONFIG
     workflow_commands = dict(workflow_run_observations(text)) if workflow else {}
@@ -193,6 +203,14 @@ def _matches(path: str, text: str) -> Iterator[tuple[str, int]]:
             yield "full-suite", number
         command = workflow_commands.get(number, "").strip()
         if command and len(command) <= 2048:
+            if not {"--", "--help", "-h", "--version", "-V", "--collect-only", "--co"}.intersection(
+                command.split()
+            ) and re.fullmatch(
+                _TOOL_PREFIX + r"pytest(?:[ \t]+[\w./=:-]+)*[ \t]+--durations(?:=|[ \t]+)\d+"
+                r"(?:[ \t]+[\w./=:-]+)*",
+                command,
+            ):
+                yield "pytest-durations", number
             for signal, pattern in _WORKFLOW_TOOL_COMMANDS.items():
                 if re.match(_TOOL_PREFIX + pattern + r"(?:[ \t\r\n]|$)", command):
                     yield signal, number
@@ -233,19 +251,26 @@ def _eligible(path: str) -> bool:
     if not re.fullmatch(r"[a-zA-Z0-9._ /-]+", path) or path.lower().startswith((".crab/", ".git/")):
         return False
     return (
-        path.endswith(".py")
+        path.endswith((".py", ".go", ".js", ".cjs", ".mjs"))
+        or path in ("action.yml", "action.yaml")
         or path in _CONFIG_NAMES
         or (path.startswith(".github/workflows/") and path.endswith((".yml", ".yaml")))
     )
 
 
+def auxiliary_path(path: str) -> bool:
+    return bool(
+        _TEST.search(path)
+        or re.search(
+            r"(^|/)(?:examples?|demo|samples?|fixtures?|vendor|_vendor|docs|benchmarks?)/", path
+        )
+    )
+
+
 def _preference(link: dict[str, Any]) -> tuple[bool, bool, str]:
     path = str(link["path"])
-    auxiliary = bool(
-        re.search(r"(^|/)(?:examples?|demo|samples?|fixtures?|vendor|_vendor|docs)/", path)
-    )
     focused = bool(re.search(r"/(?:ci|tests?|quality|build)\.ya?ml$", path))
-    return auxiliary, not focused, path
+    return auxiliary_path(path), not focused, path
 
 
 @dataclass
@@ -256,6 +281,7 @@ class Index:
     scanned: int = 0
     skipped: int = 0
     size: int = 0
+    definition: str = "unseen"
 
     def collect(self, side: Side, snapshot: CommittedSnapshot) -> None:
         if snapshot.commit_oid != side.sha or not side.url:
@@ -266,8 +292,19 @@ class Index:
             for p in as_list(side.deps.get("packages"))
         )
         selected = [p for p in side.inventory["evidence_files"] if _eligible(p)]
+        descriptors = set(selected) & {"action.yml", "action.yaml"}
+        if descriptors:
+            self.definition = "ambiguous" if len(descriptors) > 1 else "unresolved"
         for position, path in enumerate(
-            sorted(selected, key=lambda p: (p.endswith(".py"), bool(_TEST.search(p)), p))
+            sorted(
+                selected,
+                key=lambda p: (
+                    p not in descriptors,
+                    p.endswith((".py", ".go", ".js", ".mjs", ".cjs")),
+                    bool(_TEST.search(p)),
+                    p,
+                ),
+            )
         ):
             if position >= 1536 or self.size >= 12 << 20:
                 self.skipped += len(selected) - position
@@ -292,6 +329,13 @@ class Index:
                 self.skipped += 1
                 continue
             self.scanned += 1
+            if path in descriptors:
+                if len(descriptors) != 1:
+                    continue
+                if "action-composite" in hits:
+                    self.definition = "composite"
+                elif "action-definition" in hits:
+                    self.definition = "unsupported"
             checksum = digest(payload)
             self.checksums[path] = checksum
             for signal, number in hits.items():
@@ -410,6 +454,7 @@ PROBES = (
             "content. Verify scope first."
         ),
     ),
+    *(Probe(op.key, op.sources[0], op.targets[0], op.title, op.check) for op in OPERATIONS),
 )
 
 
@@ -421,6 +466,7 @@ class PairIndex:
     target: Index = field(default_factory=Index)
     probes: dict[str, Probe] = field(default_factory=dict)
     outcomes: dict[str, int] = field(default_factory=dict)
+    checks: dict[str, dict[str, str]] = field(default_factory=dict)
     install: dict[str, str] = field(default_factory=dict)
 
     def diagnostics(self, visible: set[str]) -> dict[str, Any]:
@@ -436,14 +482,30 @@ class PairIndex:
                 return "wrapper"
             return "declaration" if index.worker_package else "unseen"
 
+        withheld = len(self.probes.keys() - visible)
+        # Listing every other key would identify a policy-hidden check by subtraction.
         return {
             "outcomes": self.outcomes,
+            "definitions": {"prey": self.source.definition, "maw": self.target.definition},
             "install": self.install,
             "workers": {"prey": workers(self.source), "maw": workers(self.target)},
-            "withheld": len(self.probes.keys() - visible),
+            "withheld": withheld,
+            "checks": {k: v for k, v in self.checks.items() if not withheld or k in visible},
         }
 
     def receiving(self, probe: Probe) -> list[dict[str, Any]]:
+        operation = BY_KEY.get(probe.key)
+        if operation:
+            primary = self.target.pick(*operation.targets)
+            if primary and operation.companion:
+                related = [
+                    link
+                    for link in self.target.pick(operation.companion)
+                    if link["path"] == primary[0]["path"]
+                ]
+                if related:
+                    return [primary[0], related[0], *primary[1:2]]
+            return primary
         if probe.target == "install-command":
             commands = self.target.pick("install-command")
             paths = {x["path"] for x in commands}
@@ -459,18 +521,34 @@ class PairIndex:
             return self.target.pick("pytest-command")
         return self.target.pick(probe.target)
 
-    def _outcome(self, reason: str) -> None:
-        self.outcomes[reason] = self.outcomes.get(reason, 0) + 1
-
     def leads(self, source: Side, target: Side) -> list[Candidate]:
         self.source.collect(source, self.prey)
         self.target.collect(target, self.maw)
         cards = []
         for probe in PROBES:
-            links = self.source.pick(probe.source)
+            operation = BY_KEY.get(probe.key)
+            links = (
+                self.source.pick(*operation.sources)
+                if operation
+                else self.source.pick(probe.source)
+            )
             targets = self.receiving(probe)
             if probe.source == "build-backend":
                 links = self.source.pick(probe.source, "build-wrapper")
+            check = {
+                "source": "observed"
+                if links
+                else "incomplete"
+                if self.source.skipped
+                else "unobserved",
+                "target": "observed"
+                if targets
+                else "incomplete"
+                if self.target.skipped
+                else "unobserved",
+            }
+            self.checks[probe.key] = check
+            if probe.source == "build-backend":
                 pairs = "unknown"
                 installers = {x["path"] for x in targets}
                 for label in ("four-install-pairs", "two-install-pairs"):
@@ -487,29 +565,29 @@ class PairIndex:
                     "pairs": pairs,
                 }
                 if links and pairs == "four-install-pairs":
-                    self._outcome("already-observed")
+                    check["outcome"] = "already-observed"
                     continue
             if not links:
-                self._outcome("source-incomplete" if self.source.skipped else "source-unobserved")
+                check["outcome"] = "source-" + check["source"]
                 continue
             if not targets and probe.target != "markdown-block":
-                self._outcome("target-incomplete" if self.target.skipped else "target-unobserved")
+                check["outcome"] = "target-" + check["target"]
                 continue
             if source.sha == target.sha or {link["file_sha256"] for link in links} == {
                 link["file_sha256"] for link in targets
             }:
-                self._outcome("same-evidence")
+                check["outcome"] = "same-evidence"
                 continue
             if probe.source == "parallel-pytest" and (
                 self.target.pick("parallel-pytest") or not target.trait("has_tests")
             ):
-                self._outcome(
+                check["outcome"] = (
                     "already-observed"
                     if self.target.pick("parallel-pytest")
-                    else "target-unobserved"
+                    else "target-ineligible"
                 )
                 continue
-            self._outcome("paired" if targets else "unresolved")
+            check["outcome"] = "paired" if targets else "unresolved"
             if probe.support:
                 links += self.source.pick(probe.support)[:1]
             self.probes[probe.key] = probe
@@ -526,6 +604,10 @@ class PairIndex:
                     evidence=[source.evidence(link["path"]) for link in links],
                 )
             )
+        self.outcomes.clear()
+        for check in self.checks.values():
+            reason = check["outcome"]
+            self.outcomes[reason] = self.outcomes.get(reason, 0) + 1
         return cards
 
     def shared(self) -> list[dict[str, Any]]:

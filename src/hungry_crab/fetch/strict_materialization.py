@@ -16,7 +16,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 
-from ..errors import CrabError
+from ..errors import CrabError, SnapshotLimitError
 from .strict_object import verify_object_identity
 from .strict_traversal import TreeInventory, TreeReader, expand_tree
 
@@ -55,7 +55,7 @@ class StrictSnapshot:
         except OSError:
             raise CrabError("strict control file cannot be read from its staging root") from None
         if len(payload) > max_bytes:
-            raise CrabError("strict control file exceeds its byte limit")
+            raise SnapshotLimitError("strict control file exceeds its byte limit")
         verify_object_identity(
             payload, expected_oid=entry.oid, expected_kind="blob", actual_kind="blob"
         )
@@ -94,7 +94,7 @@ def stage_snapshot(
     def remaining_time() -> float:
         remaining = deadline - time.monotonic()
         if remaining <= 0:
-            raise CrabError("strict snapshot exceeds its deadline")
+            raise SnapshotLimitError("strict snapshot exceeds its deadline")
         return remaining
 
     def bounded_reader(oid: str, limit: int, timeout: float) -> tuple[str, bytes]:
@@ -122,7 +122,7 @@ def stage_snapshot(
                 entry.oid, max(1, remaining_bytes), remaining_time()
             )
             if len(payload) > remaining_bytes:
-                raise CrabError("strict snapshot exceeds its file byte limit")
+                raise SnapshotLimitError("strict snapshot exceeds its file byte limit")
             remaining_time()
             verify_object_identity(
                 payload, expected_oid=entry.oid, expected_kind="blob", actual_kind=actual_kind

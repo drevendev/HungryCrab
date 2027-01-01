@@ -7,6 +7,37 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [0.6.16] - 2026-12-30
+
+### Action Crabbing
+
+- Report a bounded failure stage, affected side and reason without disclosing
+  paths or error text. Keep all existing snapshot restrictions (#851).
+- Record per-operation source and target observations, including empty menus.
+  Protect suppressed identities, validate totals and preserve offline review
+  for result versions 2 through 4 (#847).
+- Look for archive member policies, matching Git history and diff endpoints,
+  patch fragments, separate child pipes and assembled table rows (#841, #845, #855).
+- Require a local path consumer for local URL checks. Distinguish publication,
+  snippet formatting and test timing from unrelated operations (#840, #852–#854).
+- Show hub selection and link counts. Record manual locations and distinguish
+  direct, adjacent and structural proposals in the host review (#799, #800, #826).
+
+## [0.6.15] - 2026-12-29
+
+### Action Crabbing
+
+- Add eleven static operation pairs to the original seven checks. Relate code,
+  process boundaries and distribution checks to receiving operations on
+  committed source lines. Keep missing signals and contextual links explicit.
+- Index static root Action descriptors separately from consuming workflow
+  steps, including diagnostics on an empty menu (#836).
+- Validate paired operation roles and companion lines in version 4 results.
+  Retain offline verification of version 2 and 3 receipts. No donor execution,
+  model calls or transfer rights are added.
+- Distinguish coverage settings from enforcement, show the supported
+  architecture subset and hold incomplete hub lists (#834, #835, #826).
+
 ### Fixed
 
 - Ground Action Crabbing workflow tooling recommendations in observed run commands,
@@ -1518,7 +1549,9 @@ ledger, the Agent Skills and the Claude Code plugin).
 - CI on Ubuntu and Windows with Python 3.11 and 3.14: ruff, mypy, pytest and a self-digest
   smoke test.
 
-[Unreleased]: https://github.com/drevendev/HungryCrab/compare/v0.6.14...HEAD
+[Unreleased]: https://github.com/drevendev/HungryCrab/compare/v0.6.16...HEAD
+[0.6.16]: https://github.com/drevendev/HungryCrab/compare/v0.6.15...v0.6.16
+[0.6.15]: https://github.com/drevendev/HungryCrab/compare/v0.6.14...v0.6.15
 [0.6.14]: https://github.com/drevendev/HungryCrab/compare/v0.6.13...v0.6.14
 [0.6.13]: https://github.com/drevendev/HungryCrab/compare/v0.6.12...v0.6.13
 [0.6.12]: https://github.com/drevendev/HungryCrab/compare/v0.6.11...v0.6.12
