@@ -7,6 +7,10 @@ project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Security
+
+- Require PyYAML 6.0.5 or later for fresh and downstream installs (CVE-2026-142207, #831).
+
 ## [0.6.16] - 2026-12-30
 
 ### Action Crabbing

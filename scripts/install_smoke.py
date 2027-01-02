@@ -217,6 +217,48 @@ def main() -> int:
                     "-I",
                     "-c",
                     (
+                        "from importlib.metadata import requires; "
+                        "assert any(r.lower().replace(' ', '') == 'pyyaml>=6.0.5' "
+                        "for r in requires('hungry-crab') or [])"
+                    ),
+                ],
+                cwd=directory,
+                env=tool_env,
+            )
+            conflict = subprocess.run(
+                [
+                    uv,
+                    "pip",
+                    "install",
+                    "--dry-run",
+                    "--python",
+                    str(interpreter),
+                    requirement,
+                    "pyyaml==6.0.4",
+                ],
+                cwd=directory,
+                env=tool_env,
+                capture_output=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=180,
+                check=False,
+            )
+            diagnostic = (conflict.stdout + conflict.stderr).lower()
+            if (
+                conflict.returncode == 0
+                or "pyyaml" not in diagnostic
+                or "6.0.4" not in diagnostic
+                or "6.0.5" not in diagnostic
+                or "no solution found" not in diagnostic
+            ):
+                raise RuntimeError("expected a dependency resolution conflict for old PyYAML")
+            run(
+                [
+                    str(interpreter),
+                    "-I",
+                    "-c",
+                    (
                         "from importlib.util import find_spec; "
                         "from importlib.resources import files; "
                         "assert files('hungry_crab').joinpath('data/scoring.yml').is_file(); "
